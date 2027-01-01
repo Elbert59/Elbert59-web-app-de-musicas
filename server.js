@@ -6,7 +6,7 @@
  * - Extensões Myspoti: registro com confirmação, execução isolada
  *   em processo filho (lib/runner.js), só hosts declarados, sem cookies.
  * - Resolução sequencial: Elbert — Fonte Completa (extensão própria,
- *   JioSaavn + YouTube Music, pacote local em extensions/) como fonte
+ *   JioSaavn + YouTube, pacote local em extensions/) como fonte
  *   principal; Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e
  *   YouTube Music Download Helper como reserva. Sem SoundCloud,
  *   sem prévia.
@@ -33,34 +33,27 @@ const sourceLimiter = new SlidingWindowLimiter({
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const VERSION = require('./package.json').version;
-const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
-// Orçamento total de uma resolução e prazos por onda: a primeira
-// requisição ganha mais tempo (rede móvel lenta pode demorar a
-// responder a primeira), as seguintes são mais curtas.
-// Fontes sequenciais e sem corrida: Elbert — Fonte Completa
-// primeiro (extensão própria, JioSaavn + YouTube Music, teto 80s);
-// depois as reservas Melzo — JioSaavn (24s), Melzo — Spotify Pro
-// (40s), Melzo Upgrade (32s) e YouTube Music Download Helper (44s),
-// dentro do orçamento total de 200s. Sem SoundCloud. Cada fonte tem
-// teto próprio para uma lenta nunca roubar o tempo das seguintes; a
-// primeira tentativa das reservas é curta (8s/12s/10s/14s) e o teto
-// maior só é gasto com resposta rápida sem achar, nas variantes.
-const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 200000);
-const ELBERT_TIMEOUT_MS = Number(process.env.ELBERT_TIMEOUT_MS || 55000);
-const ELBERT_NEXT_TIMEOUT_MS = Number(process.env.ELBERT_NEXT_TIMEOUT_MS || 35000);
-const ELBERT_BUDGET_MS = Number(process.env.ELBERT_BUDGET_MS || 80000);
-const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 8000);
-const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
-const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 24000);
-const SPOTIFY_PRO_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_TIMEOUT_MS || 12000);
-const SPOTIFY_PRO_NEXT_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_NEXT_TIMEOUT_MS || 16000);
-const SPOTIFY_PRO_BUDGET_MS = Number(process.env.SPOTIFY_PRO_BUDGET_MS || 40000);
-const MELZO_UPGRADE_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_TIMEOUT_MS || 10000);
-const MELZO_UPGRADE_NEXT_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_NEXT_TIMEOUT_MS || 14000);
-const MELZO_UPGRADE_BUDGET_MS = Number(process.env.MELZO_UPGRADE_BUDGET_MS || 32000);
-const YTM_HELPER_TIMEOUT_MS = Number(process.env.YTM_HELPER_TIMEOUT_MS || 14000);
-const YTM_HELPER_NEXT_TIMEOUT_MS = Number(process.env.YTM_HELPER_NEXT_TIMEOUT_MS || 18000);
-const YTM_HELPER_BUDGET_MS = Number(process.env.YTM_HELPER_BUDGET_MS || 44000);
+const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 12000);
+// Velocidade (3.6.1): resolver ou errar em menos de 20s.
+// Orçamento total 16s; fonte principal com teto curto de 12s e uma
+// tentativa só (ela já busca em paralelo por dentro); reservas só
+// entram se a principal falhar rápido, cada uma com uma tentativa
+// curta dentro do que sobrou. Antes: 200s no total, principal 80s
+// e pedidos de até 31s com retry — APT. levou 86s no Render.
+const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 16000);
+const ELBERT_TIMEOUT_MS = Number(process.env.ELBERT_TIMEOUT_MS || 12000);
+const ELBERT_BUDGET_MS = Number(process.env.ELBERT_BUDGET_MS || 12000);
+const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 4000);
+const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 4000);
+const SPOTIFY_PRO_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_TIMEOUT_MS || 5000);
+const SPOTIFY_PRO_BUDGET_MS = Number(process.env.SPOTIFY_PRO_BUDGET_MS || 5000);
+const MELZO_UPGRADE_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_TIMEOUT_MS || 4000);
+const MELZO_UPGRADE_BUDGET_MS = Number(process.env.MELZO_UPGRADE_BUDGET_MS || 4000);
+const YTM_HELPER_TIMEOUT_MS = Number(process.env.YTM_HELPER_TIMEOUT_MS || 5000);
+const YTM_HELPER_BUDGET_MS = Number(process.env.YTM_HELPER_BUDGET_MS || 5000);
+// Principal que consumiu mais que isto e falhou não chama reserva:
+// o erro sai logo em vez de empilhar mais espera.
+const RESERVE_ONLY_IF_FAST_MS = Number(process.env.RESERVE_ONLY_IF_FAST_MS || 9000);
 // Acerto 10min / falha 30s, tamanho limitado (lib/resolve-cache.js).
 const resolveCache = new ResolveCache({
   maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
@@ -531,8 +524,27 @@ function migrateToActiveSources() {
       removed.join(', ') + '. Continuam na loja para instalar manualmente.');
   return removed;
 }
+
+// A fonte principal é pacote local versionado: se a instalada no
+// disco for mais velha que a do projeto, atualiza no lugar (senão o
+// Render continuaria rodando a 1.0.0 lenta para sempre).
+function syncLocalExtension() {
+  try {
+    const local = loadLocalExtension();
+    for (const ext of listExtensions()) {
+      if (activeSourceSlug(ext) !== 'elbert-fonte-completa') continue;
+      if (ext.version === local.manifest.version) return;
+      fs.writeFileSync(path.join(EXT_DIR, ext.id, 'manifest.json'),
+        JSON.stringify(local.manifest, null, 2));
+      fs.writeFileSync(path.join(EXT_DIR, ext.id, 'main.js'), local.main);
+      console.log('[extensões] Elbert — Fonte Completa atualizada: ' +
+        ext.version + ' -> ' + local.manifest.version + '.');
+    }
+  } catch { /* pacote local ilegível: pré-instalação diagnostica */ }
+}
 function ensurePreinstalledExtensions(reason) {
   migrateToActiveSources();
+  syncLocalExtension();
   if (!PREINSTALL_EXTENSIONS) return Promise.resolve(extensionBootstrapSnapshot());
   if (extensionBootstrapPromise) return extensionBootstrapPromise;
   const installed = listExtensions();
@@ -909,16 +921,18 @@ async function resolveAudio(track, exclude) {
     const plan = (budgetMs, hook, timeouts) => ({ slug, budgetMs, hook,
       attempts: combos.slice(0, timeouts.length).map((combo, i) =>
         ({ ...combo, timeoutMs: timeouts[i] })) });
+    // Uma tentativa por fonte: variantes sequenciais eram espera
+    // empilhada; a principal já varia a consulta por dentro.
     if (slug === 'elbert-fonte-completa') return plan(ELBERT_BUDGET_MS, 'audio-source',
-      [ELBERT_TIMEOUT_MS, ELBERT_NEXT_TIMEOUT_MS]);
+      [ELBERT_TIMEOUT_MS]);
     if (slug === 'melzo-jiosaavn') return plan(JIOSAAVN_BUDGET_MS, 'audio-source',
-      [FIRST_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS]);
+      [FIRST_REQUEST_TIMEOUT_MS]);
     if (slug === 'melzo-spotify-pro') return plan(SPOTIFY_PRO_BUDGET_MS, 'audio-source',
-      [SPOTIFY_PRO_TIMEOUT_MS, SPOTIFY_PRO_NEXT_TIMEOUT_MS, SPOTIFY_PRO_NEXT_TIMEOUT_MS]);
+      [SPOTIFY_PRO_TIMEOUT_MS]);
     if (slug === 'melzo-upgrade') return plan(MELZO_UPGRADE_BUDGET_MS, 'audio-source',
-      [MELZO_UPGRADE_TIMEOUT_MS, MELZO_UPGRADE_NEXT_TIMEOUT_MS, MELZO_UPGRADE_NEXT_TIMEOUT_MS]);
+      [MELZO_UPGRADE_TIMEOUT_MS]);
     return plan(YTM_HELPER_BUDGET_MS, 'download-source',
-      [YTM_HELPER_TIMEOUT_MS, YTM_HELPER_NEXT_TIMEOUT_MS, YTM_HELPER_NEXT_TIMEOUT_MS]);
+      [YTM_HELPER_TIMEOUT_MS]);
   };
   // Configurações no formato que cada fonte espera ler.
   const settingsFor = (slug) => {
@@ -932,17 +946,28 @@ async function resolveAudio(track, exclude) {
   const diagByExtension = new Map();
   const bestRejectedByExtension = new Map();
   const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
+  const resolveStartedAt = Date.now();
+  let principalMs = null;
   for (const ext of exts) {
+    const isPrincipal = activeSourceSlug(ext) === 'elbert-fonte-completa';
+    if (!isPrincipal && principalMs !== null && principalMs > RESERVE_ONLY_IF_FAST_MS) {
+      diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+        error: 'reserva não chamada: a fonte principal já consumiu ' +
+          Math.round(principalMs / 1000) + 's (meta: resolver ou errar em <20s)',
+        http: [] });
+      continue;
+    }
+    const sourceStartedAt = Date.now();
     const plan = sourcePlan(ext);
     const sourceDeadline = Date.now() + plan.budgetMs;
     for (const attempt of plan.attempts) {
       // Teto da fonte + orçamento total: nunca rouba a próxima.
       const capMs = Math.min(leftMs(), sourceDeadline - Date.now());
-      if (capMs < 3000) break;
+      if (capMs < 2000) break;
       if (rateLimitedSources.has(ext.name)) break;
-      const timeoutMs = Math.max(3000, Math.min(attempt.timeoutMs, capMs));
+      const timeoutMs = Math.max(2000, Math.min(attempt.timeoutMs, capMs));
       // Respeita a janela da fonte: espera curta ou diagnóstico claro.
-      const slot = await sourceLimiter.acquire(ext.name, { maxWaitMs: 1500 });
+      const slot = await sourceLimiter.acquire(ext.name, { maxWaitMs: 400 });
       if (!slot.ok) {
         rateLimitedSources.add(ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
@@ -961,6 +986,7 @@ async function resolveAudio(track, exclude) {
         quality: prefs.qualityKbps <= 96 ? 'small' : 'cd',
         qualityKbps: prefs.qualityKbps, dataSaver: prefs.dataSaver,
         strict: prefs.strict,
+        budgetMs: Math.max(3000, timeoutMs - 1000),
       }, timeoutMs, settingsFor(plan.slug));
       const retryMs = rateLimitRetryMs(r);
       if (retryMs) { sourceLimiter.penalize(ext.name, retryMs); rateLimitedSources.add(ext.name); }
@@ -1009,7 +1035,7 @@ async function resolveAudio(track, exclude) {
           bestCandidate: best || null, http: [] });
         continue;
       }
-      const short = await validateExtensionAudio(url, track, Math.min(6000, leftMs()));
+      const short = await validateExtensionAudio(url, track, Math.min(2500, leftMs()));
       if (short) {
         rejected.set(candidate, Date.now());
         excludedCandidates.add(candidate);
@@ -1026,11 +1052,16 @@ async function resolveAudio(track, exclude) {
         mimeType: file.mimeType || (file.format === 'm4a' ? 'audio/mp4' : null),
         match: match || null,
         kbps: Number(file.kbps || file.bitrateKbps) || null,
-        diagnostics: [...diagByExtension.values()], prefs };
+        diagnostics: [...diagByExtension.values()], prefs,
+        elapsedMs: Date.now() - resolveStartedAt };
       if (useCache) resolveCache.setHit(cacheKey, answer);
       return answer;
     }
+    if (isPrincipal) principalMs = Date.now() - sourceStartedAt;
+    const diag = diagByExtension.get(ext.name);
+    if (diag) diag.ms = Date.now() - sourceStartedAt;
   }
+  const elapsedMs = Date.now() - resolveStartedAt;
   for (const slug of ACTIVE_SOURCE_SLUGS) {
     if (!bySlug.has(slug)) {
       const entry = RECOMMENDED.find((e) => e.slug === slug);
@@ -1042,7 +1073,7 @@ async function resolveAudio(track, exclude) {
   }
   const failure = { ok: false,
     error: 'Não achei a música inteira agora — nada de prévia foi tocado.',
-    diagnostics: [...diagByExtension.values()].slice(0, 5), prefs };
+    diagnostics: [...diagByExtension.values()].slice(0, 5), prefs, elapsedMs };
   if (useCache) resolveCache.setMiss(cacheKey, failure);
   return failure;
 }

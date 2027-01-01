@@ -168,19 +168,16 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
 - **Áudio completo**: fontes sequenciais, sem corrida e sem
-  SoundCloud — **Elbert — Fonte Completa** primeiro (teto 80s;
-  dentro dela, JioSaavn e YouTube Music na ordem do idioma da faixa),
-  depois as reservas **JioSaavn** (24s), **Spotify Pro** (40s),
-  **Melzo Upgrade** (32s) e **YouTube Music Download Helper** (44s),
-  dentro de um orçamento total de 200s. A primeira tentativa
-  de cada fonte é curta (8s/12s/10s/14s): fonte lenta é abandonada
-  rápido e sobra tempo para as outras; variante de título/artista
-  (com e sem feat., principal e convidado, álbum-base sem "Deluxe
-  Edition") só após resposta rápida sem achar. O diagnóstico mostra
-  o melhor candidato rejeitado, com pontuação e motivo. Rejeita prévia/áudio curto,
-  remix/versão alterada e duração que não casa. Se nenhuma resolver,
-  a tela mostra um **diagnóstico curto por fonte** e nada toca —
-  nunca toca prévia.
+  SoundCloud — **Elbert — Fonte Completa** primeiro (teto 12s;
+  dentro dela, JioSaavn e YouTube normal — só o áudio, sem vídeo —
+  na ordem do idioma da faixa, com buscas em paralelo), depois as
+  reservas em tentativas curtas, dentro de um orçamento total de
+  **16s: resolver ou errar em menos de 20s**, com progresso por
+  etapa no player. O diagnóstico mostra o tempo e o melhor
+  candidato rejeitado de cada fonte. Rejeita prévia/áudio curto,
+  remix/versão alterada e duração que não casa. Se nenhuma
+  resolver, a tela mostra um **diagnóstico curto por fonte** e
+  nada toca — nunca toca prévia.
 - **Conta e login**: tela rápida dentro do app com nome/e-mail (nunca
   senha) cria o perfil local e entra direto; **Entrar no Spotify**
   usa a mesma guia — fluxo oficial de autorização com retorno e

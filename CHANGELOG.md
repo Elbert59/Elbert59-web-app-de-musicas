@@ -1,3 +1,39 @@
+## 3.6.1 — velocidade (<20s) e YouTube normal na extensão própria
+
+“APT.” (ROSÉ) levou 86s buscando no Render. Causas: pedidos
+sequenciais com prazo de 15s + retry no executor (até 31s num
+pedido só), orçamento total de 200s, principal com teto de 80s e
+variantes sequenciais em cada reserva. Correções:
+
+- **Meta: resolver ou errar em menos de 20s.** Orçamento total
+  200s → **16s**; fonte principal com teto curto de **12s** e uma
+  tentativa só; reservas só entram se a principal falhar rápido
+  (≤9s), cada uma com uma tentativa curta (3–5s) no que sobrou.
+  Cliente aborta em 22s e mostra **progresso por etapa**
+  (principal → reservas → finalizando) com contador.
+- **Executor**: prazo curto por pedido (`timeoutMs`, padrão 8s),
+  conexão 3s, **sem retry**; `myspoti.http.all` agora é paralelo de
+  verdade (um curl `--parallel`), não sequencial disfarçado.
+- **Elbert — Fonte Completa 1.0.1**: duas buscas em paralelo,
+  teto de 7,5s na primeira fonte interna, orçamento de 11s, menos
+  tentativas (1 continuação, 2 players), sessão de visitante em
+  cache entre resoluções e **YouTube normal no lugar do YouTube
+  Music** — busca em `www.youtube.com`, casamento rigoroso com
+  canal oficial/Topic/VEVO e extração **só dos formatos de áudio**
+  do player, sem vídeo. Host `music.youtube.com` removido do
+  manifest. Pacote local sincronizado e atualizado no lugar no
+  servidor quando a versão muda.
+- Diagnóstico agora traz o tempo de cada fonte (`ms`) e o total
+  (`elapsedMs`). Cache da interface `musicas-shell-v3.6.1`.
+
+Teste local (servidor real): neste ambiente o YouTube recusa o IP
+(403 lento), então as ocidentais erram rápido e honestas — APT.
+15,6s, Cedo Ou Tarde 14,8s, Beauty and a Beat 15,0s, POP! 14,4s,
+In the End 14,1s — e “Tum Hi Ho” tocou inteira em 7,3s pela
+principal. Fixture do YouTube normal: vídeo ignorado, só AAC
+entregue, slowed rejeitado. No Render, onde a busca já respondeu,
+a principal deve resolver dentro do teto.
+
 ## 3.6.0 — extensão própria: Elbert — Fonte Completa
 
 A pedido do dono, nasceu uma extensão Myspoti nova, muito melhor e

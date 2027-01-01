@@ -2,7 +2,7 @@
 // offline. Versão nova apaga TODOS os caches antigos e assume na
 // hora (skipWaiting + clients.claim) — nada de interface velha
 // presa no celular depois de atualizar o app.
-const VERSION = '3.6.0';
+const VERSION = '3.6.1';
 const CACHE = 'musicas-shell-v' + VERSION;
 const SHELL = ['/', '/index.html', '/styles.css?v=' + VERSION,
   '/profile-sync.js?v=' + VERSION, '/app.js?v=' + VERSION];

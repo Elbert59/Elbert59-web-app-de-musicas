@@ -404,12 +404,19 @@ async function playAt(i, opts) {
   const started = Date.now();
   const note = attemptState.tries
     ? 'O áudio anterior era curto e foi descartado — tentando de novo sem ele. Sem prévia: ou toca inteira, ou mostra o erro.'
-    : 'Fonte principal própria (Elbert — Fonte Completa: JioSaavn + YouTube Music) e reservas em sequência. Sem prévia: ou toca inteira, ou mostra o erro.';
+    : 'Meta: resolver ou mostrar o erro em menos de 20s. Sem prévia.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
-    '<p class="muted"><span id="loadSecs">0</span>s · ' + esc(note) + '</p>' +
+    '<p class="muted"><span id="loadSecs">0</span>s · <span id="loadStage">Etapa 1/3: fonte principal (Elbert — Fonte Completa)</span><br>' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
-  const tick = setInterval(() => { const el = $('loadSecs');
-    if (el) el.textContent = Math.round((Date.now() - started) / 1000); }, 500);
+  const tick = setInterval(() => {
+    const secs = Math.round((Date.now() - started) / 1000);
+    const el = $('loadSecs'); if (el) el.textContent = secs;
+    const stage = $('loadStage');
+    if (stage) stage.textContent = secs < 9
+      ? 'Etapa 1/3: fonte principal (Elbert — Fonte Completa)'
+      : secs < 15 ? 'Etapa 2/3: reservas rápidas'
+      : 'Etapa 3/3: finalizando (erro claro se não achar)';
+  }, 500);
   if (resolveAbort) resolveAbort.abort();
   resolveAbort = new AbortController();
   $('cancelLoad').addEventListener('click', () => {
@@ -426,8 +433,11 @@ async function playAt(i, opts) {
       resolveCache.get(t.id);
     if (!r) {
       const payload = Object.assign({}, t, { exclusions, prefs: playbackPrefs() });
-      r = await fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ track: payload }), signal: resolveAbort.signal }).then((x) => x.json());
+      const hardStop = setTimeout(() => resolveAbort.abort(), 22000);
+      try {
+        r = await fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ track: payload }), signal: resolveAbort.signal }).then((x) => x.json());
+      } finally { clearTimeout(hardStop); }
     }
     clearInterval(tick);
     if (currentTrack !== t) return;
@@ -1426,6 +1436,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.6.0', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.6.1', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }
