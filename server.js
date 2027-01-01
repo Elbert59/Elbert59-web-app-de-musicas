@@ -383,15 +383,19 @@ async function fetchExtensionFromLink(link) {
   // Repositório GitHub -> raw main/master
   const gh = u.hostname === 'github.com' && u.pathname.match(/^\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
   if (gh) {
-    for (const branch of ['main', 'master']) {
+    // main e master ao mesmo tempo: custa o mais rápido, não a soma
+    // dos prazos — no Render isso era parte das reservas "sumidas".
+    const attempt = async (branch) => {
       const base = `https://raw.githubusercontent.com/${gh[1]}/${gh[2]}/${branch}/`;
-      try {
-        const manifest = await fetchJson(base + 'manifest.json');
-        const main = await (await fetch(base + 'main.js', { signal: AbortSignal.timeout(12000) })).text();
-        if (main && main.length > 10) return { manifest, main };
-      } catch { /* tenta próximo branch */ }
-    }
-    throw new Error('Não achei manifest.json + main.js na raiz do repositório');
+      const manifest = await fetchJson(base + 'manifest.json');
+      const r = await fetch(base + 'main.js', { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error('main.js HTTP ' + r.status);
+      const main = await r.text();
+      if (!main || main.length <= 10) throw new Error('main.js vazio');
+      return { manifest, main };
+    };
+    try { return await Promise.any([attempt('main'), attempt('master')]); }
+    catch { throw new Error('Não achei manifest.json + main.js na raiz do repositório'); }
   }
   const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error('Download falhou: HTTP ' + r.status);
@@ -444,9 +448,9 @@ function preinstalledCatalog() {
 function installedPreinstalledSlugs(installed) {
   const slugs = new Set();
   for (const ext of installed) {
-    if (ext.sourceSlug) slugs.add(ext.sourceSlug);
-    const byName = RECOMMENDED.find((e) => e.name === ext.name);
-    if (byName) slugs.add(byName.slug);
+    const slug = activeSourceSlug(ext);
+    if (slug) slugs.add(slug);
+    else if (ext.sourceSlug) slugs.add(ext.sourceSlug);
   }
   return slugs;
 }
@@ -456,7 +460,7 @@ function extensionBootstrapSnapshot() {
   return Object.assign({}, extensionBootstrap, {
     installing: extensionBootstrap.status === 'installing',
     preinstalled: preinstalledCatalog().map((entry) => {
-      const found = installed.find((e) => e.sourceSlug === entry.slug || e.name === entry.name);
+      const found = installed.find((e) => activeSourceSlug(e) === entry.slug);
       const result = extensionBootstrap.results.find((r) => r.slug === entry.slug);
       return { slug: entry.slug, name: entry.name, repo: entry.repo,
         state: found ? (found.active ? 'ativa' : 'desativada')
@@ -494,33 +498,42 @@ function markPreinstalledRemoved(slug) {
 // instalação manual futura a cada reinício.
 function migrateToActiveSources() {
   const state = readPreinstallState();
-  if (state.fiveSourcesV360) return [];
+  const firstMigration = !state.fiveSourcesV360;
   const removed = [];
   for (const ext of listExtensions()) {
     const slug = activeSourceSlug(ext);
     if (slug) {
+      // A cada subida, não só na migração: as cinco fontes são
+      // sempre reativadas com a prioridade certa. Antes, uma
+      // desativação/removal antiga sobrevivia e a tela dizia
+      // "não está instalada ou está desativada" para as reservas.
       try {
         const metaPath = path.join(EXT_DIR, ext.id, 'meta.json');
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        meta.active = true;
-        meta.priority = PREINSTALLED_SLUGS.indexOf(slug) + 1;
-        meta.preinstalled = true; meta.sourceSlug = slug;
-        fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+        const wanted = { active: true,
+          priority: PREINSTALLED_SLUGS.indexOf(slug) + 1,
+          preinstalled: true, sourceSlug: slug };
+        if (Object.keys(wanted).some((k) => meta[k] !== wanted[k])) {
+          Object.assign(meta, wanted);
+          fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+        }
       } catch { /* meta ilegível: pré-instalação reinstala */ }
       continue;
     }
+    if (!firstMigration) continue; // instalação manual posterior fica
     try {
       fs.rmSync(path.join(EXT_DIR, ext.id), { recursive: true, force: true });
       removed.push(ext.name);
     } catch { /* segue: resolução ignora as outras de qualquer forma */ }
   }
-  state.fiveSourcesV360 = new Date().toISOString();
-  // As cinco voltam a ser desejadas mesmo se foram removidas antes.
+  if (firstMigration) state.fiveSourcesV360 = new Date().toISOString();
+  state.fiveSourcesV362 = new Date().toISOString();
+  // As cinco são sempre desejadas: remoção antiga não as bloqueia.
   state.removedSlugs = (state.removedSlugs || [])
     .filter((slug) => !ACTIVE_SOURCE_SLUGS.includes(slug));
   writePreinstallState(state);
   if (removed.length)
-    console.log('[extensões] Cinco fontes (3.6.0): removidas do servidor: ' +
+    console.log('[extensões] Cinco fontes: removidas do servidor: ' +
       removed.join(', ') + '. Continuam na loja para instalar manualmente.');
   return removed;
 }
@@ -542,17 +555,29 @@ function syncLocalExtension() {
     }
   } catch { /* pacote local ilegível: pré-instalação diagnostica */ }
 }
+let extensionBootstrapRetryTimer = null;
+function scheduleBootstrapRetry() {
+  if (extensionBootstrapRetryTimer) return;
+  extensionBootstrapRetryTimer = setTimeout(() => {
+    extensionBootstrapRetryTimer = null;
+    void ensurePreinstalledExtensions('nova tentativa automática');
+  }, 30000);
+  if (extensionBootstrapRetryTimer.unref) extensionBootstrapRetryTimer.unref();
+}
 function ensurePreinstalledExtensions(reason) {
   migrateToActiveSources();
   syncLocalExtension();
-  if (!PREINSTALL_EXTENSIONS) return Promise.resolve(extensionBootstrapSnapshot());
   if (extensionBootstrapPromise) return extensionBootstrapPromise;
   const installed = listExtensions();
   const present = installedPreinstalledSlugs(installed);
-  const removed = new Set(readPreinstallState().removedSlugs || []);
-  // Instala as que faltarem das fontes, respeitando remoção manual
-  // feita depois da migração 3.6.0. A principal vem do pacote local.
-  const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug) && !removed.has(entry.slug));
+  // As cinco fontes são garantidas sempre (pedido do dono, 3.6.2):
+  // nem PREINSTALL_EXTENSIONS=0 nem remoção antiga as bloqueiam.
+  // A principal vem do pacote local; as reservas, do GitHub.
+  if (!PREINSTALL_EXTENSIONS && !extensionBootstrap.preinstallIgnoredLogged) {
+    extensionBootstrap.preinstallIgnoredLogged = true;
+    console.log('[extensões] PREINSTALL_EXTENSIONS=0 ignorado para as cinco fontes ativas.');
+  }
+  const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug));
   if (!targets.length) {
     const activeNames = preinstalledCatalog()
       .filter((entry) => installed.some((e) => activeSourceSlug(e) === entry.slug && e.active))
@@ -574,8 +599,9 @@ function ensurePreinstalledExtensions(reason) {
   console.log('[extensões] Fontes faltando (' + extensionBootstrap.reason +
     '). Pré-instalando: ' + targets.map((e) => e.name).join(', ') + '.');
   extensionBootstrapPromise = (async () => {
-    const results = [];
-    for (const entry of targets) {
+    // Todas ao mesmo tempo: sequencial, quatro downloads do GitHub
+    // somavam prazos e a reprodução chegava antes das reservas.
+    const results = await Promise.all(targets.map(async (entry) => {
       try {
         const ext = entry.local ? loadLocalExtension()
           : await fetchExtensionFromLink(entry.repo);
@@ -583,16 +609,16 @@ function ensurePreinstalledExtensions(reason) {
         const priority = PREINSTALLED_SLUGS.indexOf(entry.slug) + 1;
         const id = saveExtension(ext.manifest, ext.main,
           entry.local ? 'pacote local do projeto' : entry.repo,
-          { preinstalled: true, sourceSlug: entry.slug, priority });
-        results.push({ slug: entry.slug, name: entry.name, ok: true, id, error: null });
+          { preinstalled: true, sourceSlug: entry.slug, priority, active: true });
         console.log('[extensões] Pré-instalada: ' + entry.name + ' (' + id + ').');
+        return { slug: entry.slug, name: entry.name, ok: true, id, error: null };
       } catch (err) {
         const error = String((err && err.message) || err);
-        results.push({ slug: entry.slug, name: entry.name, ok: false, id: null, error });
         console.error('[extensões] Falha ao pré-instalar ' + entry.name + ': ' + error);
+        return { slug: entry.slug, name: entry.name, ok: false, id: null, error };
       }
-      extensionBootstrap.results = results.slice();
-    }
+    }));
+    extensionBootstrap.results = results.slice();
     const okCount = results.filter((r) => r.ok).length;
     extensionBootstrap.status = okCount === targets.length ? 'ready' : okCount ? 'partial' : 'failed';
     extensionBootstrap.finishedAt = new Date().toISOString();
@@ -603,6 +629,7 @@ function ensurePreinstalledExtensions(reason) {
         : 'Não foi possível pré-instalar as fontes agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.';
     console.log('[extensões] Pré-instalação ' + extensionBootstrap.status + ': ' +
       okCount + '/' + targets.length + ' concluída(s).');
+    if (okCount < targets.length) scheduleBootstrapRetry();
     return extensionBootstrapSnapshot();
   })().catch((err) => {
     extensionBootstrap.status = 'failed';
@@ -700,7 +727,7 @@ function describeExtensionFailure(r, extensionName) {
   // A extensão própria já devolve diagnóstico completo por fonte
   // interna (JioSaavn/YouTube Music) e melhor candidato: mostra ele.
   if (/fonte completa/i.test(extensionName || '') && text.length > 40)
-    return text.slice(0, 320);
+    return text.slice(0, 240);
   // Diagnóstico curto e claro: uma frase por fonte, sem despejar
   // host/status de cada pedido na tela.
   const isJio = /jiosaavn/i.test(extensionName || '');
@@ -831,9 +858,11 @@ function candidateKeyFor(extensionName, url) {
 }
 async function resolveAudio(track, exclude) {
   const prefs = playbackPrefs(track);
+  await ensurePreinstalledExtensions('primeira reprodução');
+  // O orçamento conta depois do bootstrap: instalar as fontes não
+  // pode roubar o tempo de tocar.
   const deadline = Date.now() + RESOLVE_BUDGET_MS;
   const leftMs = () => deadline - Date.now();
-  await ensurePreinstalledExtensions('primeira reprodução');
   // Exclusões vindas do aparelho: só o candidato que devolveu áudio
   // curto é pulado; as fontes continuam sendo tentadas na ordem.
   // Nomes de outras fontes vindos de clientes antigos são ignorados
@@ -1005,8 +1034,11 @@ async function resolveAudio(track, exclude) {
         const best = bestRejectedByExtension.get(ext.name);
         const failureText = describeExtensionFailure(r, ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          // A principal já traz diagnóstico curto próprio: não
+          // anexa o melhor candidato de novo.
           error: failureText + describeBestRejected(best,
-            /Melhor candidato rejeitado/.test(failureText)),
+            /Melhor candidato rejeitado|Mais perto/.test(failureText) ||
+            /fonte completa/i.test(ext.name)),
           bestCandidate: best || null,
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
         // Tempo esgotado/limite: não repete nesta fonte; a próxima
@@ -1068,7 +1100,7 @@ async function resolveAudio(track, exclude) {
       const name = entry ? entry.name : slug;
       if (!diagByExtension.has(name))
         diagByExtension.set(name, { extension: name, ok: false,
-          error: 'não está instalada ou está desativada', http: [] });
+          error: 'não instalou agora (rede); nova tentativa automática em 30s', http: [] });
     }
   }
   const failure = { ok: false,

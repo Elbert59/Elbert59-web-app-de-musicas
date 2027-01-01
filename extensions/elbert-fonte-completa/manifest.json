@@ -27,7 +27,7 @@
   "apiVersion": 1,
   "author": "Elbert",
   "category": "tools",
-  "changelog": "Versão 1.0.1: velocidade (buscas em paralelo, prazos curtos, orçamento de 11s) e YouTube normal no lugar do YouTube Music, extraindo só os formatos de áudio do player, sem vídeo.",
+  "changelog": "Versão 1.0.2: clientes alternativos do player do YouTube em paralelo quando um recusa por login/bot, sessão de visitante renovada uma vez e diagnóstico curto. Sem login, sem cookies, sem contornar captcha.",
   "description": "Fonte de áudio e download feita para o Web App de Músicas do Elbert: combina JioSaavn (AAC até 320 kbps, forte em repertório indiano) e YouTube normal (vídeo oficial, extraindo só o áudio, forte em brasileiro/ocidental) numa extensão só, com casamento rigoroso de título, artista, álbum, duração e ISRC, rejeição de versões erradas, qualidade escolhível, cache e diagnóstico claro. Sem prévia: ou toca a música inteira, ou explica o motivo.",
   "id": "br.elbert.musicas.fonte-completa",
   "name": "Elbert — Fonte Completa",
@@ -65,8 +65,8 @@
     "elbert"
   ],
   "translations": {},
-  "version": "1.0.1",
-  "versionCode": 2,
+  "version": "1.0.2",
+  "versionCode": 3,
   "welcome": {
     "message": "Toca e baixa a música inteira pelo JioSaavn ou pelo YouTube (só o áudio), o que tiver a gravação oficial. Nunca toca prévia nem versão errada disfarçada.",
     "steps": [

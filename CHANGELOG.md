@@ -1,3 +1,24 @@
+## 3.6.2 — cinco fontes garantidas e clientes alternativos do YouTube
+
+No Render, o YouTube normal recusou com `LOGIN_REQUIRED` ("confirme
+que não é robô") e as reservas Melzo apareciam "não instalada ou
+desativada". Correções:
+
+- **Cinco fontes sempre instaladas e ativas**: a migração reativa
+  as cinco a cada subida (antes só uma vez; desativação/removal
+  antiga sobrevivia), instalação das reservas em paralelo (antes
+  sequencial, somando prazos do GitHub), nova tentativa automática
+  em 30s se a rede falhar, e nem `PREINSTALL_EXTENSIONS=0` nem
+  remoção antiga bloqueiam as cinco. O orçamento da reprodução
+  agora conta depois do bootstrap.
+- **Elbert — Fonte Completa 1.0.2**: quando um cliente do player
+  do YouTube recusa por login/bot, tenta os outros clientes
+  oficiais em paralelo (visionOS, Android VR, iOS, TV/web
+  incorporada, web móvel — o último sem sessão) e renova a sessão
+  de visitante uma vez. Sem login, sem cookies, sem contornar
+  captcha. Diagnóstico curto, sem o texto longo em inglês.
+- Cache da interface `musicas-shell-v3.6.2`.
+
 ## 3.6.1 — velocidade (<20s) e YouTube normal na extensão própria
 
 “APT.” (ROSÉ) levou 86s buscando no Render. Causas: pedidos

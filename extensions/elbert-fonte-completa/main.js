@@ -1,4 +1,4 @@
-/* Elbert — Fonte Completa v1.0.1
+/* Elbert — Fonte Completa v1.0.2
  * Extensão Myspoti de áudio + download, código próprio (MIT).
  *
  * Duas fontes numa extensão só:
@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
   var JIO_API = 'https://www.jiosaavn.com/api.php';
   var JIO_KEY = '38346591'; // chave pública dos clientes web do JioSaavn
   var YT_SEARCH = 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false';
@@ -728,25 +728,106 @@
     }, 4000);
     return parseYtSearch(data);
   }
-  function ytPlayer(ctx, videoId, lang) {
-    var client = {
+  // Clientes oficiais alternativos do player: quando um recusa por
+  // LOGIN_REQUIRED/"confirme que não é robô" neste servidor, outro
+  // contexto de cliente às vezes responde. Sem login, sem cookies e
+  // sem contornar captcha: se todos recusarem, o erro é mostrado.
+  var YT_PLAYER_CLIENTS = [
+    { label: 'visionOS', nameId: '101', ua: UA_SAFARI, client: {
       clientName: 'VISIONOS', clientVersion: '1.02',
-      hl: hlFor(lang), gl: lang === 'pt' ? 'BR' : 'US',
       deviceMake: 'Apple', deviceModel: 'RealityDevice17,1',
-      osName: 'visionOS', osVersion: '26.5.23O471',
-    };
-    if (ctx.visitorData) client.visitorData = ctx.visitorData;
+      osName: 'visionOS', osVersion: '26.5.23O471' } },
+    { label: 'Android VR', nameId: '28',
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12; Quest 3) gzip',
+      client: {
+      clientName: 'ANDROID_VR', clientVersion: '1.71.26',
+      deviceMake: 'Oculus', deviceModel: 'Quest 3',
+      osName: 'Android', osVersion: '12', androidSdkVersion: 32 } },
+    { label: 'iOS', nameId: '5',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)',
+      client: {
+      clientName: 'IOS', clientVersion: '20.10.4',
+      deviceMake: 'Apple', deviceModel: 'iPhone16,2',
+      osName: 'iOS', osVersion: '18.3.2.22D82' } },
+    { label: 'TV incorporada', nameId: '85', ua: UA_SAFARI, client: {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0' },
+      thirdParty: { embedUrl: 'https://www.youtube.com/' } },
+    { label: 'web incorporada', nameId: '56', ua: UA_SAFARI, client: {
+      clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20260707.01.00' },
+      thirdParty: { embedUrl: 'https://www.youtube.com/' } },
+    { label: 'web móvel', nameId: '2', ua: UA_CHROME, client: {
+      clientName: 'MWEB', clientVersion: '2.20260707.01.00' } },
+  ];
+  function ytPlayerRequest(ctx, videoId, lang, def, useVisitor) {
+    var client = {};
+    for (var k in def.client) client[k] = def.client[k];
+    client.hl = hlFor(lang);
+    client.gl = lang === 'pt' ? 'BR' : 'US';
+    if (useVisitor && ctx.visitorData) client.visitorData = ctx.visitorData;
     var headers = {
-      'User-Agent': UA_SAFARI, 'Content-Type': 'application/json',
-      'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': '1.02',
+      'User-Agent': def.ua, 'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': def.nameId,
+      'X-YouTube-Client-Version': def.client.clientVersion,
       Origin: 'https://www.youtube.com',
     };
-    if (ctx.visitorData) headers['X-Goog-Visitor-Id'] = ctx.visitorData;
-    return httpJson(ctx, 'POST', YT_PLAYER, {
-      context: { client: client }, videoId: videoId,
-      contentCheckOk: true, racyCheckOk: true,
-      playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
-    }, headers, 5000);
+    if (useVisitor && ctx.visitorData) headers['X-Goog-Visitor-Id'] = ctx.visitorData;
+    var context = { client: client };
+    if (def.thirdParty) context.thirdParty = def.thirdParty;
+    return { method: 'POST', url: YT_PLAYER, capMs: 5000, headers: headers,
+      body: {
+        context: context, videoId: videoId,
+        contentCheckOk: true, racyCheckOk: true,
+        playbackContext: { contentPlaybackContext: {
+          html5Preference: 'HTML5_PREF_WANTS' } },
+      } };
+  }
+  function playerStatus(data) {
+    return data && data.playabilityStatus && data.playabilityStatus.status;
+  }
+  function playerHasAudio(data) {
+    var formats = data && data.streamingData &&
+      data.streamingData.adaptiveFormats;
+    return !!(formats && formats.some(function (f) {
+      return f && f.url && /^audio\//.test(str(f.mimeType));
+    }));
+  }
+  // Todos os clientes de uma vez, em paralelo: custa o mais lento,
+  // não a soma. Devolve o primeiro OK com áudio; senão, o motivo
+  // mais claro (login/bot vira frase curta, sem o texto em inglês).
+  function ytPlayer(ctx, videoId, lang) {
+    var attempts = YT_PLAYER_CLIENTS.map(function (def, i) {
+      // O último vai sem sessão: visitorData velho às vezes é o
+      // próprio motivo da recusa.
+      return ytPlayerRequest(ctx, videoId, lang, def, i < YT_PLAYER_CLIENTS.length - 1);
+    });
+    var pages = httpJsonAll(ctx, attempts);
+    var loginRefused = false, lastError = '';
+    for (var i = 0; i < pages.length; i++) {
+      var data = pages[i].data;
+      if (!data) { lastError = pages[i].error || lastError; continue; }
+      if (data.responseContext && data.responseContext.visitorData) {
+        ctx.visitorData = data.responseContext.visitorData; saveVisitor(ctx);
+      }
+      var status = playerStatus(data);
+      if (status === 'OK' && playerHasAudio(data)) return data;
+      if (/LOGIN_REQUIRED/.test(str(status))) loginRefused = true;
+      else if (status && status !== 'OK')
+        lastError = 'player recusou (' + status + ')';
+      else if (status === 'OK')
+        lastError = 'player não entregou formato de áudio direto';
+    }
+    var err = new Error(loginRefused
+      ? 'player recusou neste servidor (login/bot)'
+      : (lastError || 'player não respondeu'));
+    err.loginRefused = loginRefused;
+    throw err;
+  }
+  // Sessão de visitante nova: apaga a guardada e negocia outra com
+  // uma busca leve. Não é login nem captcha — só a sessão anônima.
+  function renewVisitor(ctx, query, lang) {
+    ctx.visitorData = null;
+    try { myspoti.storage.remove('elbert-visitor-data'); } catch (e) { /* ok */ }
+    ytSearch(ctx, query, lang);
   }
   function chooseFormat(formats, wantKbps, preferAac) {
     var audio = (formats || []).filter(function (f) {
@@ -841,22 +922,18 @@
         data = ytPlayer(ctx, cand.videoId, langs[0]);
       } catch (err) {
         lastError = str(err && err.message || err);
-        continue;
-      }
-      var status = data && data.playabilityStatus && data.playabilityStatus.status;
-      if (status !== 'OK') {
-        var reason = data && data.playabilityStatus && data.playabilityStatus.reason;
-        lastError = 'player recusou (' + (status || 'sem status') +
-          (reason ? ': ' + reason : '') + ')';
-        // sessão velha: renova o visitorData com uma busca e tenta de novo
-        if (/LOGIN_REQUIRED|UNPLAYABLE/.test(str(status)) && leftMs(ctx) > 7000) {
+        // Todos os clientes recusaram por login/bot: renova a sessão
+        // de visitante uma vez e tenta os clientes de novo. Se
+        // recusarem outra vez, para — nada de contornar captcha.
+        if (err && err.loginRefused && leftMs(ctx) > 6000) {
           try {
-            ytSearch(ctx, queries[0], langs[0]);
+            renewVisitor(ctx, queries[0], langs[0]);
             data = ytPlayer(ctx, cand.videoId, langs[0]);
-            status = data && data.playabilityStatus && data.playabilityStatus.status;
-          } catch (err2) { lastError = str(err2 && err2.message || err2); }
-        }
-        if (status !== 'OK') continue;
+          } catch (err2) {
+            lastError = str(err2 && err2.message || err2);
+            continue;
+          }
+        } else continue;
       }
       var details = (data && data.videoDetails) || {};
       var realCand = {
@@ -954,10 +1031,12 @@
       var best = ctx.candidates[0];
       answer = {
         ok: false,
-        error: 'Não achei a música inteira agora — nada de prévia foi tocado. ' +
+        // Diagnóstico curto: notas por fonte, sem repetir o melhor
+        // candidato quando a nota já explica a recusa.
+        error: ('Não achei a música inteira agora. ' +
           ctx.notes.join('; ') + '.' +
-          (best ? ' Melhor candidato rejeitado: "' + best.title + ' — ' +
-            best.artist + '" (' + best.score + '/100): ' + best.reason + '.' : ''),
+          (best && best.score < 70 ? ' Mais perto: "' + best.title + '" (' +
+            best.score + '/100).' : '')).slice(0, 300),
         candidates: ctx.candidates,
         diagnostics: ctx.notes,
       };

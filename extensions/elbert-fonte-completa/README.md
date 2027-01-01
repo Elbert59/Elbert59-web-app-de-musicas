@@ -24,7 +24,7 @@ Hosts declarados (só estes): `www.jiosaavn.com`, `*.saavncdn.com`, `www.youtube
 
 ## Limites honestos
 
-- Quem decide é o endereço de onde o pedido sai: hospedagem com IP de datacenter pode ser recusada pelo YouTube; nesse caso o diagnóstico diz isso e nada toca.
+- Quando um cliente do player recusa por login/bot (`LOGIN_REQUIRED`), a extensão tenta os outros clientes oficiais em paralelo (visionOS, Android VR, iOS, TV/web incorporada, web móvel) e renova a sessão de visitante uma vez. Sem login, sem cookies e sem contornar captcha: se todos recusarem, o diagnóstico curto diz isso e nada toca.
 - O JioSaavn não tem a maior parte do repertório brasileiro/ocidental — por isso a segunda fonte existe.
 - A qualidade máxima real é a que a fonte entrega (JioSaavn até 320 kbps; YouTube AAC ~128–160 kbps ou Opus equivalente).
 
