@@ -177,8 +177,17 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   `require`/`process`/arquivos; `myspoti.http` é síncrono como na API
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
-- **Áudio completo**: fontes sequenciais, sem corrida e sem
-  SoundCloud — **Elbert — Fonte Completa** primeiro (teto 12s;
+- **Resolução pelo aparelho primeiro**: o navegador do usuário
+  busca o áudio (YouTube normal — só o áudio — + JioSaavn) pelo
+  **endereço residencial dele**, com a mesma lógica da extensão
+  própria adaptada para o cliente (`public/device-resolver.js`),
+  sem senha e sem cookies (`credentials: 'omit'`). CORS é
+  respeitado: onde o serviço não libera a leitura cross-origin, o
+  motivo entra no diagnóstico e o app cai para o **servidor de
+  reserva**. Progresso por etapa no player (aparelho → servidor →
+  finalizando).
+- **Áudio completo (servidor)**: fontes sequenciais, sem corrida e
+  sem SoundCloud — **Elbert — Fonte Completa** primeiro (teto 12s;
   dentro dela, JioSaavn e YouTube normal — só o áudio, sem vídeo —
   na ordem do idioma da faixa, com buscas em paralelo), depois as
   reservas em tentativas curtas, dentro de um orçamento total de
@@ -228,6 +237,6 @@ lib/match.js       pontuação de casamento título/artista/duração/álbum
 lib/rate-limit.js  janela de pedidos por fonte, com espera e diagnóstico
 lib/resolve-cache.js cache de resolução (acerto 10min, falha 90s)
 lib/zip.js         leitor ZIP mínimo
-public/            interface (index.html, styles.css, app.js, profile-sync.js, sw.js)
+public/            interface (index.html, styles.css, app.js, device-resolver.js, profile-sync.js, sw.js)
 data/              extensões instaladas (gerado, fora do Git)
 ```

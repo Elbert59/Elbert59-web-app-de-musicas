@@ -1,3 +1,32 @@
+## 3.8.0 — resolução pelo aparelho (endereço residencial)
+
+O YouTube recusa o endereço da hospedagem gratuita (login/bot), mas
+aceita o endereço residencial do usuário. Agora quem busca primeiro
+é o **navegador do aparelho**:
+
+- Novo `public/device-resolver.js`: a mesma lógica da extensão
+  **Elbert — Fonte Completa** adaptada para rodar no cliente —
+  YouTube normal (**só formatos de áudio**, sem vídeo) + JioSaavn
+  (AAC até 320 kbps, endereço decifrado no aparelho), na ordem do
+  idioma da faixa, com buscas em paralelo, clientes alternativos do
+  player, sessão de visitante guardada no aparelho, cache de
+  acerto/falha e orçamento de 12s.
+- **Casamento rigoroso** igual ao da extensão: título com/sem
+  feat., artista principal e convidado, álbum-base (Deluxe =
+  normal), duração e ISRC; versões duras rejeitam sempre, suaves
+  rejeitam no modo rigoroso; arquivo curto é rejeitado pelos bytes
+  quando dá para conferir, e a trava de duração do player continua
+  valendo. **Sem prévia nunca.**
+- **Sem senha e sem cookies**: toda chamada do aparelho vai com
+  `credentials: 'omit'` e `referrerPolicy: 'no-referrer'`. CORS é
+  respeitado — onde o serviço não libera a leitura cross-origin, o
+  navegador bloqueia, o motivo entra no diagnóstico e o app **cai
+  para o servidor** (reserva, com as cinco fontes de lá).
+- **Progresso por etapa** no player: 1/3 buscando no seu aparelho
+  (YouTube/JioSaavn), 2/3 servidor de reserva, 3/3 finalizando.
+  A pré-resolução da próxima música usa o mesmo caminho.
+- Cache da interface `musicas-shell-v3.8.0`.
+
 ## 3.7.1 — login sempre na mesma guia
 
 No celular, o login do YouTube abria outra guia. Correção:

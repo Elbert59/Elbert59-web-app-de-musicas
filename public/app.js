@@ -364,11 +364,37 @@ async function openAlbum(item) {
 }
 
 // ---------- player ----------
+// Resolução pelo aparelho primeiro: o navegador busca o áudio
+// (YouTube só áudio + JioSaavn) pelo endereço residencial do
+// usuário, sem senha e sem cookies. Se o CORS ou o serviço
+// barrar, cai para o servidor (reserva) com as fontes de lá.
+async function resolveTrack(t, exclusions, signal, onStage) {
+  const prefs = playbackPrefs();
+  const diagnostics = [];
+  if (window.DeviceResolver) {
+    try {
+      const local = await window.DeviceResolver.resolve(t, prefs,
+        { exclusions, signal, budgetMs: 12000, onStage });
+      diagnostics.push(...(local.diagnostics || []));
+      if (local.ok) return local;
+    } catch (err) {
+      if (signal && signal.aborted) throw err;
+      diagnostics.push({ extension: 'Aparelho',
+        error: 'busca no aparelho falhou: ' + err.message });
+    }
+  }
+  if (onStage) onStage('Etapa 2/3: servidor de reserva (fontes do servidor)');
+  const payload = Object.assign({}, t, { exclusions, prefs });
+  const r = await fetch('/api/resolve', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ track: payload }), signal }).then((x) => x.json());
+  r.diagnostics = [...diagnostics, ...(r.diagnostics || [])];
+  return r;
+}
 function preResolve(tracks) {
   for (const t of tracks) {
     if (resolveCache.has(t.id)) continue;
-    fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ track: Object.assign({}, t, { prefs: playbackPrefs() }) }) }).then((x) => x.json())
+    resolveTrack(t, { extensions: [], candidates: [] }, null, null)
       .then((r) => { if (r.ok) resolveCache.set(t.id, r); }).catch(() => {});
   }
 }
@@ -404,18 +430,17 @@ async function playAt(i, opts) {
   const started = Date.now();
   const note = attemptState.tries
     ? 'O áudio anterior era curto e foi descartado — tentando de novo sem ele. Sem prévia: ou toca inteira, ou mostra o erro.'
-    : 'Meta: resolver ou mostrar o erro em menos de 20s. Sem prévia.';
+    : 'Primeiro busca no seu aparelho (seu endereço), depois no servidor de reserva. Sem prévia.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
-    '<p class="muted"><span id="loadSecs">0</span>s · <span id="loadStage">Etapa 1/3: fonte principal (Elbert — Fonte Completa)</span><br>' + esc(note) + '</p>' +
+    '<p class="muted"><span id="loadSecs">0</span>s · <span id="loadStage">Etapa 1/3: buscando no seu aparelho</span><br>' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
+  let stageText = 'Etapa 1/3: buscando no seu aparelho';
   const tick = setInterval(() => {
     const secs = Math.round((Date.now() - started) / 1000);
     const el = $('loadSecs'); if (el) el.textContent = secs;
     const stage = $('loadStage');
-    if (stage) stage.textContent = secs < 9
-      ? 'Etapa 1/3: fonte principal (Elbert — Fonte Completa)'
-      : secs < 15 ? 'Etapa 2/3: reservas rápidas'
-      : 'Etapa 3/3: finalizando (erro claro se não achar)';
+    if (stage) stage.textContent = secs >= 18
+      ? 'Etapa 3/3: finalizando (erro claro se não achar)' : stageText;
   }, 500);
   if (resolveAbort) resolveAbort.abort();
   resolveAbort = new AbortController();
@@ -432,11 +457,10 @@ async function playAt(i, opts) {
     let r = !exclusions.extensions.length && !exclusions.candidates.length &&
       resolveCache.get(t.id);
     if (!r) {
-      const payload = Object.assign({}, t, { exclusions, prefs: playbackPrefs() });
-      const hardStop = setTimeout(() => resolveAbort.abort(), 22000);
+      const hardStop = setTimeout(() => resolveAbort.abort(), 30000);
       try {
-        r = await fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ track: payload }), signal: resolveAbort.signal }).then((x) => x.json());
+        r = await resolveTrack(t, exclusions, resolveAbort.signal,
+          (stage) => { stageText = stage; });
       } finally { clearTimeout(hardStop); }
     }
     clearInterval(tick);
@@ -1591,6 +1615,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.7.1', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.8.0', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

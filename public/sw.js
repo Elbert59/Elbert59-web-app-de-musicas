@@ -2,10 +2,11 @@
 // offline. Versão nova apaga TODOS os caches antigos e assume na
 // hora (skipWaiting + clients.claim) — nada de interface velha
 // presa no celular depois de atualizar o app.
-const VERSION = '3.7.1';
+const VERSION = '3.8.0';
 const CACHE = 'musicas-shell-v' + VERSION;
 const SHELL = ['/', '/index.html', '/styles.css?v=' + VERSION,
-  '/profile-sync.js?v=' + VERSION, '/app.js?v=' + VERSION];
+  '/profile-sync.js?v=' + VERSION, '/device-resolver.js?v=' + VERSION,
+  '/app.js?v=' + VERSION];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
     .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
