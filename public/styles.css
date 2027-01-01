@@ -294,11 +294,10 @@ h2{font-size:1.22rem;letter-spacing:-.025em;font-weight:720;margin:2rem 0 .85rem
   .shortcut{min-height:62px}
   .shortcut img,.shortcut .tile-icon{width:62px;height:62px}
   .shortcut span{font-size:.88rem;line-height:1.2}
-  .searchbar{display:grid;grid-template-columns:minmax(0,1fr) 48px;gap:.55rem}
+  .searchbar{display:grid;grid-template-columns:48px minmax(0,1fr);gap:.55rem}
   .searchbar input[type=search]{grid-column:1 / -1;min-height:58px}
-  .searchbar .primary{grid-column:1 / -1;width:100%;min-height:50px}
-  .searchbar .icon-btn{grid-column:2;grid-row:2}
-  .searchbar .primary{grid-row:3}
+  .searchbar .icon-btn{grid-column:1;grid-row:2}
+  .searchbar .primary{grid-column:2;grid-row:2;width:100%;min-height:50px}
   #sortSelect{margin-left:0;flex:1}
   .filter-row{overflow-x:auto;flex-wrap:nowrap;padding-bottom:.35rem;scrollbar-width:none}
   .filter-row::-webkit-scrollbar{display:none}
