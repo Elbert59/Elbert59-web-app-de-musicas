@@ -1,3 +1,25 @@
+## 3.2.0 — fonte única: só Melzo — JioSaavn
+
+A pedido do dono, depois de uma resolução em que várias fontes deram
+tempo esgotado e o orçamento acabou antes da reserva:
+
+- **Só a Melzo — JioSaavn é pré-instalada e ativa.** Na primeira
+  subida desta versão, uma migração única **remove do servidor** as
+  outras extensões instaladas (inclusive as pré-instaladas pelas
+  versões anteriores que ainda estiverem no disco da hospedagem) e
+  reativa a JioSaavn como prioridade 1. As outras **continuam na
+  loja** para instalação manual, mas não entram na resolução de
+  áudio mesmo se instaladas.
+- **Resolução sem corrida nem ondas longas**: no máximo duas
+  tentativas da JioSaavn (título limpo; título sem pontuação só se
+  ela responder rápido sem achar — tempo esgotado ou limite de
+  pedidos vai direto para a reserva). Orçamento total de 40s com
+  12s guardados para a **reserva interna**, que continua como
+  último recurso e não fica mais sem tempo.
+- **Diagnóstico curto**: no máximo a JioSaavn e a reserva, uma
+  frase clara por fonte, sem despejar host/status de cada pedido.
+- Cache da interface atualizado para `musicas-shell-v3.2.0`.
+
 ## 3.1.2 — qualidade escolhível, modo rigoroso e cache de resolução
 
 Aprendizados do estudo da extensão Melzo — JioSaavn, aplicados com

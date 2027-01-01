@@ -16,11 +16,13 @@ node server.js
 npm start
 ```
 
-Abra http://localhost:3000 — o servidor pré-instala sozinho as cinco
-principais: **Melzo — Spotify Pro**, **Melzo Upgrade**, **Aster**,
-**SoundCloud** e **Melzo — JioSaavn**. Busque uma música e toque; na aba **Extensões**
-dá para ver o diagnóstico, testar, desativar ou remover cada uma.
-Instalações manuais continuam pedindo confirmação de permissões.
+Abra http://localhost:3000 — o servidor pré-instala sozinho só a
+**Melzo — JioSaavn**, que é a única fonte de extensão da reprodução
+(com a reserva interna como último recurso). Busque uma música e
+toque; na aba **Extensões** dá para ver o diagnóstico, testar,
+desativar ou remover, e instalar manualmente as outras da loja —
+mas elas não entram na resolução de áudio. Instalações manuais
+continuam pedindo confirmação de permissões.
 
 Requisito do sistema: `curl` disponível (usado pelo executor de extensões).
 
@@ -124,12 +126,11 @@ Se for usar Vercel mesmo assim, será preciso adaptar as rotas `/api/*`
 para funções e trocar o armazenamento de extensões por um banco/objeto.
 
 > ⚠️ Em hospedagem gratuita o disco costuma ser temporário: extensões
-> instaladas somem a cada novo deploy/reinício. Por isso, ao subir sem
-> nenhuma extensão, o servidor pré-instala automaticamente as oito fontes de áudio
-> principais (Melzo Spotify Pro/Upgrade, Aster, SoundCloud e JioSaavn),
-> com log e diagnóstico
-> na loja; se a rede falhar, abrir a loja de novo tenta completar.
-> Instalações manuais extras ainda somem sem volume persistente.
+> instaladas somem a cada novo deploy/reinício. Por isso o servidor
+> pré-instala automaticamente só a **Melzo — JioSaavn** (fonte única),
+> com log e diagnóstico na loja; se a rede falhar, abrir a loja de
+> novo tenta completar. Instalações manuais extras ainda somem sem
+> volume persistente.
 
 ## Como funciona
 
@@ -146,23 +147,25 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   com progresso fino na base, fila, temporizador de sono, velocidade,
   gestos (deslizar p/ baixo minimiza, lados trocam), atalhos de
   teclado (espaço/setas) e Media Session. Sem prévia nunca.
-- **Extensões Myspoti**: as cinco principais são pré-instaladas na
-  inicialização (disco temporário; remoção manual é respeitada); loja com
-  diagnóstico/estado, teste rápido, desativar/remover e instalação
-  manual por link de repositório GitHub ou ZIP (`manifest.json` +
-  `main.js`), sempre com confirmação das permissões antes de rodar.
+- **Extensões Myspoti**: só a **Melzo — JioSaavn** é pré-instalada na
+  inicialização (disco temporário; remoção manual é respeitada) e é a
+  única fonte de extensão da reprodução. A loja continua com as
+  outras 16 para instalação manual por link de repositório GitHub ou
+  ZIP (`manifest.json` + `main.js`), sempre com confirmação das
+  permissões antes de rodar — mas instalar outra não muda a fonte.
 - **Execução isolada**: cada chamada roda em processo filho sem
   `require`/`process`/arquivos; `myspoti.http` é síncrono como na API
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
-- **Áudio completo**: extensões ativas correm em paralelo; a primeira que
-  resolver toca. Se todas falharem (ex.: bloqueio de IP de datacenter
-  pelo YouTube Music/JioSaavn), entra a **reserva interna do SoundCloud
-  público**: busca sem login e toca o áudio completo no player do app,
+- **Áudio completo**: fonte única, sem corrida — a **Melzo — JioSaavn**
+  tenta no máximo duas vezes (a segunda só com título alternativo e
+  resposta rápida da primeira) e, se não resolver, entra a **reserva
+  interna do SoundCloud público** com tempo guardado no orçamento:
+  busca sem login e toca o áudio completo no player do app,
   rejeitando prévia de 30s, remix/versão alterada e duração que não
-  casa; stream criptografado não é contornado. Se nada resolver, a tela
-  mostra o **motivo real por fonte** (host + status HTTP/erro de cada
-  pedido da extensão) — nunca toca prévia.
+  casa; stream criptografado não é contornado. Se nada resolver, a
+  tela mostra um **diagnóstico curto** (JioSaavn e reserva, uma frase
+  por fonte) — nunca toca prévia.
 - **Conta e login**: tela rápida dentro do app com nome/e-mail (nunca
   senha) cria o perfil local e entra direto; **Entrar no Spotify**
   usa a mesma guia — fluxo oficial de autorização com retorno e

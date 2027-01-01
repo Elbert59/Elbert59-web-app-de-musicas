@@ -376,7 +376,7 @@ function setPlayerState(html, isError) {
   const box = $('playerState');
   box.innerHTML = html ? '<div class="state-panel' + (isError ? ' error' : '') + '">' + html + '</div>' : '';
 }
-const MAX_RESOLVE_TRIES = 8;
+const MAX_RESOLVE_TRIES = 3; // JioSaavn -> reserva -> fim
 async function playAt(i, opts) {
   queueIndex = i;
   const t = queue[i]; if (!t) return;
@@ -403,9 +403,8 @@ async function playAt(i, opts) {
   audio.pause(); audio.removeAttribute('src');
   const started = Date.now();
   const note = attemptState.tries
-    ? 'A fonte anterior devolveu áudio curto e foi excluída — tentando outra fonte (' +
-      (attemptState.tries + 1) + ')… Sem prévia: ou toca inteira, ou mostra o erro.'
-    : 'Todas as fontes tentam; se uma devolver áudio curto, ela é excluída e outra é tentada sozinha. Sem prévia: ou toca inteira, ou mostra o erro.';
+    ? 'A fonte anterior devolveu áudio curto e foi excluída — tentando a reserva. Sem prévia: ou toca inteira, ou mostra o erro.'
+    : 'Fonte única: Melzo — JioSaavn, com a reserva interna como último recurso. Sem prévia: ou toca inteira, ou mostra o erro.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
     '<p class="muted"><span id="loadSecs">0</span>s · ' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
@@ -443,11 +442,8 @@ async function playAt(i, opts) {
       setPlayerState('<span class="state-title">Não consegui tocar esta música inteira agora</span>' +
         '<p class="muted">' + esc(r.error || '') + (diag ? '<br>' + diag : '') + '</p>' +
         '<div class="row-btns"><button id="retryLoad" class="primary">Tentar de novo</button>' +
-        '<button id="otherExt">Tentar outra extensão</button>' +
         (queue.length > 1 ? '<button id="skipLoad">Pular para a próxima</button>' : '') + '</div>', true);
       $('retryLoad').addEventListener('click', () => playAt(queueIndex));
-      $('otherExt').addEventListener('click', () =>
-        playAt(queueIndex, { excludeExtension: currentExtension || '__todas__' }));
       const skip = $('skipLoad'); if (skip) skip.addEventListener('click', next);
       return;
     }
@@ -535,8 +531,8 @@ audio.addEventListener('loadedmetadata', () => {
     if (currentExtension) attemptState.extensions.add(currentExtension);
     if (currentCandidate) attemptState.candidates.add(currentCandidate);
     attemptState.diagnostics.push({ extension: currentExtension || 'Fonte',
-      error: 'devolveu só ' + Math.round(actual) + 's de uma faixa de ' +
-        Math.round(expected) + 's no aparelho — excluída, tentando outra' });
+      error: 'devolveu só ' + Math.round(actual) + 's de ' +
+        Math.round(expected) + 's — excluída' });
     if (attemptState.tries < MAX_RESOLVE_TRIES) {
       playAt(queueIndex, { keepAttempt: true });
       return;
@@ -544,8 +540,8 @@ audio.addEventListener('loadedmetadata', () => {
     const diag = attemptState.diagnostics.map((d) =>
       esc(d.extension) + ': ' + esc(d.error || 'ok')).join('<br>');
     setPlayerState('<span class="state-title">Não consegui tocar esta música inteira agora</span>' +
-      '<p class="muted">Todas as fontes tentadas devolveram áudio curto ou falharam — ' +
-      'prévia disfarçada rejeitada, nada foi tocado.' + (diag ? '<br>' + diag : '') + '</p>' +
+      '<p class="muted">Áudio curto rejeitado — nada foi tocado.' +
+      (diag ? '<br>' + diag : '') + '</p>' +
       '<div class="row-btns"><button id="retryLoad" class="primary">Tentar de novo</button>' +
       (queue.length > 1 ? '<button id="skipLoad">Pular para a próxima</button>' : '') + '</div>', true);
     $('retryLoad').addEventListener('click', () => playAt(queueIndex));
@@ -1020,9 +1016,9 @@ async function loadExtensions() {
        bootstrap.status === 'disabled' ? 'Pré-instalação desativada' :
        bootstrap.status === 'partial' || bootstrap.status === 'failed' ? 'Pré-instalação incompleta' :
        'Diagnóstico das extensões') + '</span>' +
-      '<p class="muted">' + esc(bootstrap.message || 'Melzo — Spotify Pro, Melzo Upgrade, Aster, SoundCloud e Melzo — JioSaavn são pré-instaladas automaticamente.') + '</p>' +
+      '<p class="muted">' + esc(bootstrap.message || 'Só a Melzo — JioSaavn é pré-instalada e usada na reprodução. As outras ficam na loja para instalar manualmente.') + '</p>' +
       (states ? '<p class="muted">' + states + '</p>' : '') +
-      '<p class="muted">Elas podem ser desativadas ou removidas abaixo. Se a rede falhar, fechar e abrir esta loja tenta de novo.</p>';
+      '<p class="muted">Instalar outra extensão não muda a fonte de reprodução: continua só a Melzo — JioSaavn, com a reserva interna como último recurso.</p>';
   }
   clearTimeout(extensionPollTimer);
   if (bootstrap.status === 'installing') {
@@ -1431,6 +1427,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.1.2', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.2.0', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }
