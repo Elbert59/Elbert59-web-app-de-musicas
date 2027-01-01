@@ -5,7 +5,8 @@
  * - Busca de catálogo: Deezer + iTunes (APIs públicas, sem chave)
  * - Extensões Myspoti: registro com confirmação, execução isolada
  *   em processo filho (lib/runner.js), só hosts declarados, sem cookies.
- * - Resolução de áudio completo em corrida paralela. Sem prévia.
+ * - Resolução sequencial: Melzo — JioSaavn, depois Melzo — Spotify
+ *   Pro. Sem SoundCloud, sem prévia.
  */
 const http = require('http');
 const fs = require('fs');
@@ -32,14 +33,18 @@ const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
 // Orçamento total de uma resolução e prazos por onda: a primeira
 // requisição ganha mais tempo (rede móvel lenta pode demorar a
 // responder a primeira), as seguintes são mais curtas.
-// Fonte única de verdade: só Melzo — JioSaavn, sem nenhuma reserva.
-// Orçamento total curto; a JioSaavn ganha prazo generoso na primeira
-// chamada (ela mesma trabalha com ~12,5s e a primeira busca pode
-// demorar em rede móvel); a segunda tentativa, só com título
-// alternativo e resposta rápida da primeira, é curta.
-const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 40000);
-const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 18000);
-const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
+// Duas fontes, sequenciais e sem corrida: Melzo — JioSaavn primeiro
+// (rápida, forte em repertório indiano); se não achar, Melzo —
+// Spotify Pro (YouTube Music, forte em brasileiro/ocidental). Sem
+// SoundCloud e sem nenhuma outra fonte. Orçamento generoso para as
+// duas caberem sem estourar: a JioSaavn tem teto próprio para sempre
+// sobrar tempo generoso para a Spotify Pro.
+const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 70000);
+const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 15000);
+const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 8000);
+const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 22000);
+const SPOTIFY_PRO_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_TIMEOUT_MS || 28000);
+const SPOTIFY_PRO_NEXT_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_NEXT_TIMEOUT_MS || 18000);
 // Acerto 10min / falha 30s, tamanho limitado (lib/resolve-cache.js).
 const resolveCache = new ResolveCache({
   maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
@@ -85,18 +90,25 @@ const RECOMMENDED = [
   { slug: 'never-play', name: 'Never Play', category: 'Experiência', blurb: 'Pula músicas, artistas, álbuns e palavras que você nunca quer ouvir.', repo: 'https://github.com/VanshBhardwaj24/orpheon-never-play' },
 ];
 // Em hospedagem com disco temporário, data/extensions some a cada
-// deploy/reinício. A pedido do dono, só a Melzo — JioSaavn volta
-// sozinha e é a única fonte de extensão da resolução (sem corrida
-// entre várias fontes estourando o orçamento). As outras continuam
+// deploy/reinício. A pedido do dono, só duas fontes voltam sozinhas
+// e entram na resolução, nesta ordem: Melzo — JioSaavn (prioridade
+// 1) e Melzo — Spotify Pro (prioridade 2), sequenciais e sem corrida
+// entre várias fontes estourando o orçamento. As outras continuam
 // na loja para instalação manual, mas não são pré-instaladas nem
-// entram na resolução de áudio. Não há reserva: se a JioSaavn não
-// resolver a música inteira, o erro é mostrado e nada toca.
-const PREINSTALLED_SLUGS = ['melzo-jiosaavn'];
-const SINGLE_SOURCE_SLUG = 'melzo-jiosaavn';
-function isSingleSourceExtension(ext) {
-  return !!ext && (ext.sourceSlug === SINGLE_SOURCE_SLUG ||
-    /jiosaavn/i.test(ext.name || '') || /jiosaavn/i.test(ext.id || ''));
+// entram na resolução de áudio. Sem SoundCloud e sem reserva: se
+// nenhuma das duas resolver a música inteira, o erro é mostrado e
+// nada toca.
+const PREINSTALLED_SLUGS = ['melzo-jiosaavn', 'melzo-spotify-pro'];
+const ACTIVE_SOURCE_SLUGS = PREINSTALLED_SLUGS;
+function activeSourceSlug(ext) {
+  if (!ext) return null;
+  if (ACTIVE_SOURCE_SLUGS.includes(ext.sourceSlug)) return ext.sourceSlug;
+  const name = ext.name || ''; const id = ext.id || '';
+  if (/jiosaavn/i.test(name) || /jiosaavn/i.test(id)) return 'melzo-jiosaavn';
+  if (/spotify\s*pro/i.test(name) || /melzo\.stream$/i.test(id)) return 'melzo-spotify-pro';
+  return null;
 }
+function isActiveSourceExtension(ext) { return !!activeSourceSlug(ext); }
 
 // ---------- utilidades ----------
 const SECURITY_HEADERS = {
@@ -441,24 +453,29 @@ function markPreinstalledRemoved(slug) {
   state.removedSlugs = [...new Set([...(state.removedSlugs || []), slug])];
   writePreinstallState(state);
 }
-// Migração 3.2.0 (uma vez): remove do servidor todas as extensões
-// instaladas que não são a Melzo — JioSaavn — inclusive as que as
-// versões anteriores pré-instalaram e que ainda estão no disco da
-// hospedagem. Elas continuam na loja para instalar manualmente
-// depois; a marca no estado evita apagar uma instalação manual
-// futura a cada reinício. A JioSaavn presente é reativada e volta
-// a ser a prioridade 1.
-function migrateToSingleSource() {
+// Migração 3.4.0 (uma vez): o dono voltou a Melzo — Spotify Pro
+// junto da Melzo — JioSaavn. Remove do servidor todas as extensões
+// instaladas que não são uma das duas (inclusive as pré-instaladas
+// por versões antigas que ainda estejam no disco da hospedagem,
+// ex.: SoundCloud/Aster/Melzo Upgrade), reativa as duas presentes
+// com prioridades 1 (JioSaavn) e 2 (Spotify Pro) e limpa uma
+// eventual remoção antiga das duas — assim a Spotify Pro, apagada
+// pela migração 3.2.0, é reinstalada sozinha no Render. As outras
+// continuam na loja para instalar manualmente depois; a marca no
+// estado evita apagar uma instalação manual futura a cada reinício.
+function migrateToTwoSources() {
   const state = readPreinstallState();
-  if (state.singleSourceV320) return [];
+  if (state.twoSourcesV340) return [];
   const removed = [];
   for (const ext of listExtensions()) {
-    if (isSingleSourceExtension(ext)) {
+    const slug = activeSourceSlug(ext);
+    if (slug) {
       try {
         const metaPath = path.join(EXT_DIR, ext.id, 'meta.json');
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        meta.active = true; meta.priority = 1;
-        meta.preinstalled = true; meta.sourceSlug = SINGLE_SOURCE_SLUG;
+        meta.active = true;
+        meta.priority = PREINSTALLED_SLUGS.indexOf(slug) + 1;
+        meta.preinstalled = true; meta.sourceSlug = slug;
         fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
       } catch { /* meta ilegível: pré-instalação reinstala */ }
       continue;
@@ -468,29 +485,36 @@ function migrateToSingleSource() {
       removed.push(ext.name);
     } catch { /* segue: resolução ignora as outras de qualquer forma */ }
   }
-  state.singleSourceV320 = new Date().toISOString();
-  // A JioSaavn volta a ser desejada mesmo se foi removida antes.
-  state.removedSlugs = (state.removedSlugs || []).filter((slug) => slug !== SINGLE_SOURCE_SLUG);
+  state.twoSourcesV340 = new Date().toISOString();
+  // As duas voltam a ser desejadas mesmo se foram removidas antes
+  // (a Spotify Pro foi apagada pela fonte única da 3.2.0).
+  state.removedSlugs = (state.removedSlugs || [])
+    .filter((slug) => !ACTIVE_SOURCE_SLUGS.includes(slug));
   writePreinstallState(state);
   if (removed.length)
-    console.log('[extensões] Fonte única (3.2.0): removidas do servidor: ' +
+    console.log('[extensões] Duas fontes (3.4.0): removidas do servidor: ' +
       removed.join(', ') + '. Continuam na loja para instalar manualmente.');
   return removed;
 }
 function ensurePreinstalledExtensions(reason) {
-  migrateToSingleSource();
+  migrateToTwoSources();
   if (!PREINSTALL_EXTENSIONS) return Promise.resolve(extensionBootstrapSnapshot());
   if (extensionBootstrapPromise) return extensionBootstrapPromise;
   const installed = listExtensions();
   const present = installedPreinstalledSlugs(installed);
   const removed = new Set(readPreinstallState().removedSlugs || []);
-  // Instala a Melzo — JioSaavn se faltar, respeitando remoção manual
-  // feita depois da migração para fonte única.
+  // Instala as que faltarem das duas fontes, respeitando remoção
+  // manual feita depois da migração 3.4.0.
   const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug) && !removed.has(entry.slug));
   if (!targets.length) {
-    if (installed.some((e) => isSingleSourceExtension(e) && e.active)) {
+    const activeNames = preinstalledCatalog()
+      .filter((entry) => installed.some((e) => activeSourceSlug(e) === entry.slug && e.active))
+      .map((entry) => entry.name);
+    if (activeNames.length) {
       extensionBootstrap.status = 'ready';
-      extensionBootstrap.message = 'Melzo — JioSaavn ativa: é a única fonte de extensão. As outras ficam na loja para instalar manualmente.';
+      extensionBootstrap.message = activeNames.join(' e ') +
+        (activeNames.length > 1 ? ' ativas: são as duas únicas fontes' : ' ativa: fonte') +
+        ' de extensão, nesta ordem. As outras ficam na loja para instalar manualmente.';
     }
     return Promise.resolve(extensionBootstrapSnapshot());
   }
@@ -499,12 +523,12 @@ function ensurePreinstalledExtensions(reason) {
   extensionBootstrap.status = 'installing';
   extensionBootstrap.startedAt = new Date().toISOString();
   extensionBootstrap.finishedAt = null;
-  extensionBootstrap.message = 'Pré-instalando a Melzo — JioSaavn…';
-  console.log('[extensões] Melzo — JioSaavn não encontrada (' + extensionBootstrap.reason +
+  extensionBootstrap.message = 'Pré-instalando ' + targets.map((e) => e.name).join(' e ') + '…';
+  console.log('[extensões] Fontes faltando (' + extensionBootstrap.reason +
     '). Pré-instalando: ' + targets.map((e) => e.name).join(', ') + '.');
   extensionBootstrapPromise = (async () => {
     const results = [];
-    for (const [index, entry] of targets.entries()) {
+    for (const entry of targets) {
       try {
         const ext = await fetchExtensionFromLink(entry.repo);
         if (!ext.manifest || !ext.main) throw new Error('manifest.json/main.js incompletos');
@@ -524,8 +548,10 @@ function ensurePreinstalledExtensions(reason) {
     extensionBootstrap.status = okCount === targets.length ? 'ready' : okCount ? 'partial' : 'failed';
     extensionBootstrap.finishedAt = new Date().toISOString();
     extensionBootstrap.message = extensionBootstrap.status === 'ready'
-      ? 'Melzo — JioSaavn pré-instalada e ativa: única fonte de extensão. As outras ficam na loja para instalar manualmente.'
-      : 'Não foi possível pré-instalar a Melzo — JioSaavn agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.';
+      ? 'Melzo — JioSaavn e Melzo — Spotify Pro pré-instaladas e ativas: as duas únicas fontes, nesta ordem. As outras ficam na loja para instalar manualmente.'
+      : extensionBootstrap.status === 'partial'
+        ? 'Uma das duas fontes foi pré-instalada; a outra falhou agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.'
+        : 'Não foi possível pré-instalar as fontes agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.';
     console.log('[extensões] Pré-instalação ' + extensionBootstrap.status + ': ' +
       okCount + '/' + targets.length + ' concluída(s).');
     return extensionBootstrapSnapshot();
@@ -604,15 +630,19 @@ function describeExtensionFailure(r, extensionName) {
   const trace = describeHttpTrace(r && r.http);
   const blocked = Array.isArray(r && r.http) && r.http.some((h) => [401, 403].includes(h.status) || h.note);
   const text = String(own || '');
-  // Diagnóstico curto e claro (fonte única): uma frase por fonte,
-  // sem despejar host/status de cada pedido na tela.
+  // Diagnóstico curto e claro: uma frase por fonte, sem despejar
+  // host/status de cada pedido na tela.
+  const isJio = /jiosaavn/i.test(extensionName || '');
   if (/tempo esgotado|timeout/i.test(text)) return 'não respondeu a tempo';
   if (blocked) return 'o serviço recusou o pedido do servidor (provável bloqueio de IP da hospedagem)';
   if (/no jiosaavn song matched|não encontrou|not.?found|no match/i.test(text) || trace)
-    return 'a busca respondeu, mas o catálogo do JioSaavn não tem esta gravação ' +
-      '(ele é forte em repertório indiano e fraco em brasileiro/ocidental)';
+    return isJio
+      ? 'a busca respondeu, mas o catálogo do JioSaavn não tem esta gravação ' +
+        '(ele é forte em repertório indiano e fraco em brasileiro/ocidental)'
+      : 'a busca respondeu, mas não achou esta gravação casando título, artista e duração';
   if (text) return text.slice(0, 140);
-  return 'o catálogo do JioSaavn não tem esta gravação';
+  return isJio ? 'o catálogo do JioSaavn não tem esta gravação'
+    : 'não achou esta gravação casando título, artista e duração';
 }
 
 // Metadados do candidato que a fonte informou (quando informa):
@@ -653,7 +683,7 @@ async function validateExtensionAudio(url, track) {
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.3.0' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.4.0' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -692,10 +722,9 @@ async function resolveAudio(track, exclude) {
   const leftMs = () => deadline - Date.now();
   await ensurePreinstalledExtensions('primeira reprodução');
   // Exclusões vindas do aparelho: só o candidato que devolveu áudio
-  // curto é pulado; a Melzo — JioSaavn continua sendo tentada (é a
-  // única fonte, excluí-la não deixaria nenhuma). Nomes de outras
-  // fontes vindos de clientes antigos são ignorados por completo —
-  // não entram na resolução nem no diagnóstico.
+  // curto é pulado; as duas fontes continuam sendo tentadas na ordem.
+  // Nomes de outras fontes vindos de clientes antigos são ignorados
+  // por completo — não entram na resolução nem no diagnóstico.
   const rejected = rejectedSet(track);
   const excludedCandidates = new Set(rejected.keys());
   let hasExclusions = false;
@@ -721,13 +750,18 @@ async function resolveAudio(track, exclude) {
       return Object.assign({}, cached.value, { cached: true, prefs,
         error: cached.value.error + ' (falha recente, guardada por 30s; tente de novo já já)' });
   }
-  // Fonte única de verdade: só a Melzo — JioSaavn entra na resolução
-  // de áudio, mesmo que outra extensão seja instalada manualmente
-  // depois. Sem corrida, sem reserva: no máximo duas tentativas dela
-  // (título limpo e, se responder rápido sem achar, título sem
-  // pontuação). Se ela não resolver, o erro é mostrado e nada toca.
-  const exts = listExtensions().filter((e) =>
-    e.active && isSingleSourceExtension(e));
+  // Duas fontes, sequenciais e sem conflito: só a Melzo — JioSaavn
+  // e a Melzo — Spotify Pro entram na resolução de áudio, mesmo que
+  // outra extensão seja instalada manualmente depois. JioSaavn
+  // primeiro (rápida), com teto próprio de tempo; se não achar,
+  // Spotify Pro com prazo generoso. Sem corrida, sem SoundCloud,
+  // sem reserva: se nenhuma resolver, o erro é mostrado e nada toca.
+  const bySlug = new Map();
+  for (const e of listExtensions()) {
+    const slug = activeSourceSlug(e);
+    if (e.active && slug && !bySlug.has(slug)) bySlug.set(slug, e);
+  }
+  const exts = ACTIVE_SOURCE_SLUGS.map((slug) => bySlug.get(slug)).filter(Boolean);
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const titles = [...new Set([cleanTitle, plainTitle].filter(Boolean))].slice(0, 2);
@@ -737,30 +771,41 @@ async function resolveAudio(track, exclude) {
   const artistVariants = [...new Set([track.artist, mainArtist].filter(Boolean))];
   // Plano de busca: ISRC primeiro, idioma da faixa e inglês de reserva.
   const searchPlan = buildSearchPlan(Object.assign({}, track, { title: cleanTitle }));
-  const waves = exts.length
-    ? titles.flatMap((title) => artistVariants.map((artist) => ({ exts, title, artist }))).slice(0, 3)
-    : [];
+  // Tentativas por fonte: título limpo/artista completo primeiro;
+  // variante (título sem pontuação/artista principal) só se a fonte
+  // responder rápido sem achar — tempo esgotado ou limite de pedidos
+  // passa direto para a próxima fonte, sem queimar o orçamento.
+  const attemptsFor = (ext) => {
+    const slug = activeSourceSlug(ext);
+    const combos = titles.flatMap((title) =>
+      artistVariants.map((artist) => ({ title, artist }))).slice(0, 3);
+    return combos.map((combo, i) => ({ ext, slug, ...combo,
+      timeoutMs: slug === 'melzo-jiosaavn'
+        ? (i === 0 ? FIRST_REQUEST_TIMEOUT_MS : NEXT_REQUEST_TIMEOUT_MS)
+        : (i === 0 ? SPOTIFY_PRO_TIMEOUT_MS : SPOTIFY_PRO_NEXT_TIMEOUT_MS) }));
+  };
   const diagByExtension = new Map();
   const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
-  let waveIndex = 0;
-  for (const wave of waves) {
-    if (leftMs() < 3000) break;
-    const waveTimeout = Math.max(3000, Math.min(
-      waveIndex === 0 ? FIRST_REQUEST_TIMEOUT_MS : NEXT_REQUEST_TIMEOUT_MS,
-      leftMs()));
-    waveIndex++;
-    const results = await Promise.all(wave.exts.map(async (ext, order) => {
-      if (rateLimitedSources.has(ext.name)) return null;
+  const jioDeadline = Date.now() + JIOSAAVN_BUDGET_MS;
+  for (const ext of exts) {
+    const slug = activeSourceSlug(ext);
+    for (const attempt of attemptsFor(ext)) {
+      // Teto da JioSaavn: nunca rouba o tempo da Spotify Pro.
+      const capMs = slug === 'melzo-jiosaavn'
+        ? Math.min(leftMs(), jioDeadline - Date.now()) : leftMs();
+      if (capMs < 3000) break;
+      if (rateLimitedSources.has(ext.name)) break;
+      const timeoutMs = Math.max(3000, Math.min(attempt.timeoutMs, capMs));
       // Respeita a janela da fonte: espera curta ou diagnóstico claro.
       const slot = await sourceLimiter.acquire(ext.name, { maxWaitMs: 2500 });
       if (!slot.ok) {
         rateLimitedSources.add(ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
           error: rateLimitMessage(ext.name, slot.retryAfterMs), http: [] });
-        return null;
+        break;
       }
       const r = await runExtension(ext.id, 'audio-source', {
-        id: track.id, title: wave.title, artist: wave.artist || track.artist,
+        id: track.id, title: attempt.title, artist: attempt.artist || track.artist,
         artists: track.artists && track.artists.length ? track.artists : [track.artist],
         album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
         cover: track.cover, isrc: searchPlan.isrc || undefined,
@@ -768,7 +813,7 @@ async function resolveAudio(track, exclude) {
         searchQueries: searchPlan.queries,
         qualityKbps: prefs.qualityKbps, dataSaver: prefs.dataSaver,
         strict: prefs.strict,
-      }, waveTimeout, {
+      }, timeoutMs, {
         quality: prefs.qualityKbps + ' kbps', qualityKbps: prefs.qualityKbps,
         strict: prefs.strict, dataSaver: prefs.dataSaver,
       });
@@ -779,13 +824,17 @@ async function resolveAudio(track, exclude) {
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
           error: describeExtensionFailure(r, ext.name),
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
-        return null;
+        // Tempo esgotado/limite: não repete nesta fonte; a próxima
+        // fonte (ou o erro final) assume com o orçamento que sobrou.
+        if (retryMs || /não respondeu a tempo|aguarde/i
+          .test(diagByExtension.get(ext.name).error || '')) break;
+        continue;
       }
       const candidate = candidateKeyFor(ext.name, url);
       if (excludedCandidates.has(candidate)) {
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
           error: 'candidato curto já rejeitado nesta faixa, pulado', http: [] });
-        return null;
+        continue;
       }
       // Pontuação de casamento para o candidato informado:
       // outra versão (live/cover/remix...) não toca disfarçada.
@@ -795,47 +844,36 @@ async function resolveAudio(track, exclude) {
         excludedCandidates.add(candidate);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
           error: 'candidato rejeitado pelo casamento: ' + match.reason, http: [] });
-        return null;
+        continue;
       }
       const short = await validateExtensionAudio(url, track);
       if (short) {
         rejected.set(candidate, Date.now());
         excludedCandidates.add(candidate);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false, error: short, http: [] });
-        return null;
+        continue;
       }
       diagByExtension.set(ext.name, { extension: ext.name, ok: true, error: null, http: [] });
-      return { ok: true, url, extension: ext.name, candidate,
+      const answer = { ok: true, url, extension: ext.name, candidate,
         mimeType: r.result.mimeType || null, match: match || null,
-        // Sem metadado do candidato, a pontuação é neutra: uma fonte
-        // que comprovou o casamento ganha da que só devolveu a URL.
-        matchScore: (match ? match.score : 65) + qualityFit(r.result, prefs), order,
-        kbps: Number(r.result.kbps || r.result.bitrateKbps) || null };
-    }));
-    const candidates = results.filter(Boolean)
-      .sort((a, b) => b.matchScore - a.matchScore || a.order - b.order);
-    if (!candidates.length) {
-      // Se a JioSaavn não respondeu a tempo ou pediu espera, repetir
-      // com outro título só queimaria orçamento: para aqui. Título
-      // alternativo só após "não encontrou" rápido.
-      const diag = diagByExtension.get(exts[0] && exts[0].name);
-      if (rateLimitedSources.size ||
-          (diag && /não respondeu a tempo|aguarde/i.test(diag.error || ''))) break;
-    }
-    if (candidates.length) {
-      const winner = candidates[0];
-      delete winner.matchScore; delete winner.order;
-      const answer = Object.assign(winner,
-        { diagnostics: [...diagByExtension.values()], prefs });
+        kbps: Number(r.result.kbps || r.result.bitrateKbps) || null,
+        diagnostics: [...diagByExtension.values()], prefs };
       if (useCache) resolveCache.setHit(cacheKey, answer);
       return answer;
     }
   }
-  if (!exts.length) diagByExtension.set('Melzo — JioSaavn',
-    { extension: 'Melzo — JioSaavn', ok: false, error: 'não está instalada ou está desativada', http: [] });
+  for (const slug of ACTIVE_SOURCE_SLUGS) {
+    if (!bySlug.has(slug)) {
+      const entry = RECOMMENDED.find((e) => e.slug === slug);
+      const name = entry ? entry.name : slug;
+      if (!diagByExtension.has(name))
+        diagByExtension.set(name, { extension: name, ok: false,
+          error: 'não está instalada ou está desativada', http: [] });
+    }
+  }
   const failure = { ok: false,
     error: 'Não achei a música inteira agora — nada de prévia foi tocado.',
-    diagnostics: [...diagByExtension.values()].slice(0, 1), prefs };
+    diagnostics: [...diagByExtension.values()].slice(0, 2), prefs };
   if (useCache) resolveCache.setMiss(cacheKey, failure);
   return failure;
 }

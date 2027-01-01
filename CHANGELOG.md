@@ -1,3 +1,33 @@
+## 3.4.0 — Melzo — Spotify Pro de volta, junto da JioSaavn
+
+A análise da 3.3.0 provou que o limite era catálogo: o JioSaavn não
+tem a maior parte do repertório brasileiro/ocidental. O dono
+autorizou voltar a segunda fonte:
+
+- **Duas únicas fontes ativas/pré-instaladas**: **Melzo — JioSaavn**
+  (prioridade 1) e **Melzo — Spotify Pro** (prioridade 2, YouTube
+  Music). Sem SoundCloud e sem as demais na resolução; a loja
+  continua com as outras para instalação manual, mas instalar outra
+  não muda as fontes.
+- **Migração 3.4.0 (uma vez)**: remove do servidor qualquer extensão
+  instalada que não seja uma das duas (inclusive resquícios no disco
+  da hospedagem), reativa as duas presentes e limpa remoção antiga
+  das duas — a Spotify Pro, apagada pela fonte única da 3.2.0, é
+  **reinstalada sozinha no Render** na primeira subida.
+- **Resolução sequencial, sem conflito**: JioSaavn primeiro (rápida),
+  com teto próprio de 22s para nunca roubar o tempo da segunda; se
+  não achar, Spotify Pro com prazo generoso (28s, variante 18s).
+  Orçamento total de 70s. Variante de título/artista só após
+  resposta rápida sem achar; tempo esgotado ou limite de pedidos
+  passa direto para a próxima fonte.
+- **Diagnóstico curto por fonte** (no máximo as duas), casamento
+  rigoroso, validação de bytes e **sem prévia** mantidos.
+- **Executor corrigido**: a API Myspoti é `http.post(url, body, opts)`
+  e o executor tratava o corpo como opções — o POST ia vazio e o
+  YouTube Music respondia HTTP 411, então a Spotify Pro nunca achava
+  nada por aqui. Agora o corpo e os cabeçalhos vão de verdade.
+- Cache da interface atualizado para `musicas-shell-v3.4.0`.
+
 ## 3.3.0 — análise completa de conexão
 
 Diagnóstico de ponta a ponta (executor, API JioSaavn, casamento,
