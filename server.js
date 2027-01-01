@@ -28,20 +28,34 @@ const EXT_DIR = path.join(DATA, 'extensions');
 fs.mkdirSync(EXT_DIR, { recursive: true });
 
 const RECOMMENDED = [
-  { slug: 'melzo-jiosaavn', name: 'Melzo — JioSaavn', blurb: 'Toca e baixa pelo JioSaavn, AAC até 320 kbps.', repo: 'https://github.com/prakha194/Melzo-JioSaavn-Extension' },
-  { slug: 'melzo-spotify-pro', name: 'Melzo — Spotify Pro', blurb: 'Áudio completo do YouTube Music casando título, artista e duração.', repo: 'https://github.com/prakha194/Melzo-Extension' },
-  { slug: 'melzo-upgrade', name: 'Melzo Upgrade', blurb: 'Versão atualizada do Melzo: áudio e downloads do YouTube Music.', repo: 'https://github.com/prakha194/melzo--upgrade' },
-  { slug: 'aster', name: 'Aster', blurb: 'NetEase e Qobuz, FLAC hi-res quando houver, letras sincronizadas.', repo: 'https://github.com/1llusionxD28/hi-res-lossless' },
-  { slug: 'stream-bridge', name: 'Stream Bridge', blurb: 'Ponte para add-ons Eclipse configurados nas opções dela.', repo: 'https://github.com/frasersimpson126/Stream-Bridge' },
-  { slug: 'nullbeat', name: 'NullBeat', blurb: 'Toca e baixa pelo seu add-on NullBeat do Eclipse.', repo: 'https://github.com/frasersimpson126/nullbeat' },
-  { slug: 'soundcloud', name: 'SoundCloud', blurb: 'Áudio completo do SoundCloud quando há casamento próximo.', repo: 'https://github.com/y1ad/myspoti-soundcloud' },
+  // Áudio — fontes de música completa
+  { slug: 'aster', name: 'Aster', category: 'Áudio', blurb: 'NetEase e Qobuz, FLAC hi-res quando houver, letras sincronizadas.', repo: 'https://github.com/1llusionxD28/hi-res-lossless' },
+  { slug: 'ima-flow', name: 'Ima-Flow', category: 'Áudio', blurb: 'FLAC lossless e AAC 320k verificados, em paralelo e sem espera.', repo: 'https://github.com/hunter-pkg/ima-flow' },
+  { slug: 'qbz-api', name: 'Qbz API', category: 'Áudio', blurb: 'Streaming, downloads e letras do Qobuz pela sua própria API.', repo: 'https://github.com/itenai/qbz-api' },
+  { slug: 'soundcloud', name: 'SoundCloud', category: 'Áudio', blurb: 'Áudio completo do SoundCloud quando há casamento próximo.', repo: 'https://github.com/y1ad/myspoti-soundcloud' },
+  { slug: 'scadify-soundcloud', name: 'Scadify SoundCloud', category: 'Áudio', blurb: 'Outra fonte SoundCloud, com busca, reprodução e downloads.', repo: 'https://github.com/TScadden/scadify-soundcloud' },
+  { slug: 'melzo-spotify-pro', name: 'Melzo — Spotify Pro', category: 'Áudio', blurb: 'Áudio completo do YouTube Music casando título, artista e duração.', repo: 'https://github.com/prakha194/Melzo-Extension' },
+  { slug: 'melzo-upgrade', name: 'Melzo Upgrade', category: 'Áudio', blurb: 'Versão atualizada do Melzo: áudio e downloads do YouTube Music.', repo: 'https://github.com/prakha194/melzo--upgrade' },
+  { slug: 'melzo-jiosaavn', name: 'Melzo — JioSaavn', category: 'Áudio', blurb: 'Toca e baixa pelo JioSaavn, AAC até 320 kbps.', repo: 'https://github.com/prakha194/Melzo-JioSaavn-Extension' },
+  { slug: 'eclipse-flac-bridge', name: 'Eclipse FLAC Bridge', category: 'Áudio', blurb: 'FLAC pela sua conta Eclipse autorizada (precisa configurar o add-on).', repo: 'https://github.com/LvClFER/eclipse-flac-bridge-myspoti' },
+  { slug: 'stream-bridge', name: 'Stream Bridge', category: 'Áudio', blurb: 'Ponte para até cinco add-ons Eclipse configurados nas opções dela.', repo: 'https://github.com/frasersimpson126/Stream-Bridge' },
+  { slug: 'nullbeat', name: 'NullBeat', category: 'Áudio', blurb: 'Toca e baixa pelo seu add-on NullBeat do Eclipse.', repo: 'https://github.com/frasersimpson126/nullbeat' },
+  { slug: 'youtube-music-download-helper', name: 'YouTube Music Download Helper', category: 'Áudio', blurb: 'Baixa o master oficial AAC do YouTube Music, casamento rigoroso.', repo: 'https://github.com/y-exe/orpheon-youtube-music' },
+  { slug: 'myspoti-lite', name: 'Myspoti Lite', category: 'Áudio', blurb: 'Áudio pequeno primeiro, downloads leves e medidor de dados.', repo: 'https://github.com/emanueltonda188-byte/myspoti-lite' },
+  // Letra
+  { slug: 'romanizer', name: 'Romanizer', category: 'Letra', blurb: 'Romaniza letras em japonês, coreano e cirílico, offline.', repo: 'https://github.com/Illumye/myspoti-romanizer' },
+  // Descoberta
+  { slug: 'fresh-home', name: 'Fresh Home', category: 'Descoberta', blurb: 'Lançamentos dos seus artistas, rádio, paradas do país e playlists de clima.', repo: 'https://github.com/VanshBhardwaj24/orpheon-fresh-home' },
+  { slug: 'dj-mode', name: 'DJ Mode', category: 'Descoberta', blurb: 'Sugere as próximas músicas no mesmo BPM e comenta o que toca.', repo: 'https://github.com/y1ad/myspoti-dj-mode' },
+  // Experiência
+  { slug: 'never-play', name: 'Never Play', category: 'Experiência', blurb: 'Pula músicas, artistas, álbuns e palavras que você nunca quer ouvir.', repo: 'https://github.com/VanshBhardwaj24/orpheon-never-play' },
 ];
 // Em hospedagem com disco temporário, data/extensions some a cada
-// deploy/reinício. Estas cinco voltam sozinhas na inicialização.
+// deploy/reinício. Estas voltam sozinhas na inicialização.
 // Aster (NetEase/Qobuz) e SoundCloud entram porque YouTube Music e
 // JioSaavn costumam bloquear IP de datacenter (Render): são fontes
 // diferentes para a corrida não depender de um serviço só.
-const PREINSTALLED_SLUGS = ['melzo-spotify-pro', 'melzo-upgrade', 'aster', 'soundcloud', 'melzo-jiosaavn'];
+const PREINSTALLED_SLUGS = ['aster', 'ima-flow', 'qbz-api', 'soundcloud', 'scadify-soundcloud', 'melzo-spotify-pro', 'melzo-upgrade', 'melzo-jiosaavn'];
 
 // ---------- utilidades ----------
 const SECURITY_HEADERS = {

@@ -994,20 +994,35 @@ async function loadExtensions() {
   }
 
   const rec = $('recommendedList'); rec.innerHTML = '';
-  (r.recommended || []).forEach((e) => {
-    const found = bySlug.get(e.slug) || byName.get(e.name);
-    const pre = preBySlug.get(e.slug);
-    const state = found
-      ? (found.preinstalled ? 'Pré-instalada · ' : 'Instalada · ') + (found.active ? 'ativa ✓' : 'desativada')
-      : pre ? 'Estado: ' + pre.state + (pre.error ? ' — ' + pre.error : '') : 'Não instalada';
-    const el = document.createElement('div'); el.className = 'ext-card';
-    el.innerHTML = '<div class="title">' + esc(e.name) + '</div><div class="sub">' + esc(e.blurb) + '</div>' +
-      '<div class="sub">' + esc(state) + '</div>' +
-      '<button class="primary">' + (found ? 'Reinstalar' : 'Instalar') + '</button>';
-    el.querySelector('button').addEventListener('click', () => previewExtension({ link: e.repo }));
-    rec.appendChild(el);
+  const query = (($('extSearch') && $('extSearch').value) || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const categories = ['Áudio', 'Letra', 'Descoberta', 'Experiência'];
+  let shown = 0;
+  categories.forEach((category) => {
+    const items = (r.recommended || []).filter((e) => (e.category || 'Áudio') === category &&
+      (!query || (e.name + ' ' + e.blurb + ' ' + category).toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(query)));
+    if (!items.length) return;
+    const head = document.createElement('h3'); head.className = 'ext-category';
+    head.textContent = category; rec.appendChild(head);
+    const grid = document.createElement('div'); grid.className = 'ext-grid';
+    items.forEach((e) => {
+      shown++;
+      const found = bySlug.get(e.slug) || byName.get(e.name);
+      const pre = preBySlug.get(e.slug);
+      const state = found
+        ? (found.preinstalled ? 'Pré-instalada · ' : 'Instalada · ') + (found.active ? 'ativa ✓' : 'desativada')
+        : pre ? 'Estado: ' + pre.state + (pre.error ? ' — ' + pre.error : '') : 'Não instalada';
+      const el = document.createElement('div'); el.className = 'ext-card';
+      el.innerHTML = '<div class="title">' + esc(e.name) + '</div><div class="sub">' + esc(e.blurb) + '</div>' +
+        '<div class="sub">' + esc(state) + '</div>' +
+        '<button class="primary">' + (found ? 'Reinstalar' : 'Instalar') + '</button>';
+      el.querySelector('button').addEventListener('click', () => previewExtension({ link: e.repo }));
+      grid.appendChild(el);
+    });
+    rec.appendChild(grid);
   });
-
+  if (!shown) rec.innerHTML = '<p class="muted">Nenhuma extensão encontrada para essa busca.</p>';
   const inst = $('installedList'); inst.innerHTML = '';
   installed.forEach((e) => {
     const row = document.createElement('div'); row.className = 'row';
@@ -1077,6 +1092,7 @@ async function previewExtension(payload) {
     });
   } catch (err) { $('extPreview').innerHTML = '<p class="muted">Erro: ' + esc(err.message) + '</p>'; }
 }
+if ($('extSearch')) $('extSearch').addEventListener('input', loadExtensions);
 $('extLinkBtn').addEventListener('click', () => previewExtension({ link: $('extLink').value.trim() }));
 $('extZip').addEventListener('change', (e) => {
   const file = e.target.files[0]; if (!file) return;

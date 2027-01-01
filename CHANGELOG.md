@@ -1,3 +1,18 @@
+## 3.1.0 — loja de extensões completa, por categoria e com busca
+
+- **17 extensões na loja**, organizadas em **Áudio** (13), **Letra**,
+  **Descoberta** e **Experiência**, com busca por nome, categoria ou
+  função. Novas: Ima-Flow, Qbz API, Scadify SoundCloud, Eclipse FLAC
+  Bridge, YouTube Music Download Helper, Myspoti Lite, Romanizer,
+  Fresh Home, DJ Mode e Never Play (Stream Bridge e NullBeat já
+  estavam).
+- **Pré-instalação ampliada para 8 fontes de áudio**: Aster, Ima-Flow,
+  Qbz API, SoundCloud, Scadify SoundCloud, Melzo — Spotify Pro,
+  Melzo Upgrade e Melzo — JioSaavn voltam sozinhas a cada
+  deploy/reinício. As demais ficam na loja para instalar com um toque,
+  sempre com confirmação de permissões antes de executar código.
+- Cache da interface atualizado para `musicas-shell-v3.1.0`.
+
 ## 3.0.4 — áudio curto exclui a fonte e tenta outra sozinho
 
 - **Fluxo completo no aparelho**: se uma fonte devolver áudio curto

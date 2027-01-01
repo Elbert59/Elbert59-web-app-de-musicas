@@ -125,7 +125,7 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
 
 > ⚠️ Em hospedagem gratuita o disco costuma ser temporário: extensões
 > instaladas somem a cada novo deploy/reinício. Por isso, ao subir sem
-> nenhuma extensão, o servidor pré-instala automaticamente as cinco
+> nenhuma extensão, o servidor pré-instala automaticamente as oito fontes de áudio
 > principais (Melzo Spotify Pro/Upgrade, Aster, SoundCloud e JioSaavn),
 > com log e diagnóstico
 > na loja; se a rede falhar, abrir a loja de novo tenta completar.
