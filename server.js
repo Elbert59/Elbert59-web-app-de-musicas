@@ -14,7 +14,6 @@ const { spawn } = require('child_process');
 const { unzip } = require('./lib/zip');
 const { createSpotifyAuth } = require('./lib/spotify');
 const { fetchPublicProfile } = require('./lib/public-profile');
-const { resolveSoundCloud, streamSoundCloudHls } = require('./lib/soundcloud');
 const { evaluateCandidate, buildSearchPlan } = require('./lib/match');
 const { SlidingWindowLimiter, rateLimitMessage } = require('./lib/rate-limit');
 const { ResolveCache } = require('./lib/resolve-cache');
@@ -33,15 +32,14 @@ const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
 // Orçamento total de uma resolução e prazos por onda: a primeira
 // requisição ganha mais tempo (rede móvel lenta pode demorar a
 // responder a primeira), as seguintes são mais curtas.
-// Fonte única (Melzo — JioSaavn) + reserva: orçamento total curto,
-// com tempo reservado para a reserva no fim. A JioSaavn ganha prazo
-// generoso na primeira chamada (ela mesma trabalha com ~12,5s e a
-// primeira busca pode demorar em rede móvel); a segunda tentativa,
-// só com título alternativo e resposta rápida da primeira, é curta.
+// Fonte única de verdade: só Melzo — JioSaavn, sem nenhuma reserva.
+// Orçamento total curto; a JioSaavn ganha prazo generoso na primeira
+// chamada (ela mesma trabalha com ~12,5s e a primeira busca pode
+// demorar em rede móvel); a segunda tentativa, só com título
+// alternativo e resposta rápida da primeira, é curta.
 const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 40000);
 const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 18000);
 const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
-const FALLBACK_RESERVE_MS = Number(process.env.FALLBACK_RESERVE_MS || 12000);
 // Acerto 10min / falha 90s, tamanho limitado (lib/resolve-cache.js).
 const resolveCache = new ResolveCache({
   maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
@@ -91,7 +89,8 @@ const RECOMMENDED = [
 // sozinha e é a única fonte de extensão da resolução (sem corrida
 // entre várias fontes estourando o orçamento). As outras continuam
 // na loja para instalação manual, mas não são pré-instaladas nem
-// entram na resolução de áudio; a reserva interna é o último recurso.
+// entram na resolução de áudio. Não há reserva: se a JioSaavn não
+// resolver a música inteira, o erro é mostrado e nada toca.
 const PREINSTALLED_SLUGS = ['melzo-jiosaavn'];
 const SINGLE_SOURCE_SLUG = 'melzo-jiosaavn';
 function isSingleSourceExtension(ext) {
@@ -617,7 +616,7 @@ function describeExtensionFailure(r, extensionName) {
 
 // Metadados do candidato que a fonte informou (quando informa):
 // título/artista/álbum/duração/ISRC passam pela mesma pontuação da
-// reserva. Sem metadado, quem valida é bytes + trava do player.
+// pontuação. Sem metadado, quem valida é bytes + trava do player.
 function extensionCandidate(track, result) {
   if (!result || typeof result !== 'object') return null;
   const title = result.matchedTitle || result.title || result.name || '';
@@ -653,7 +652,7 @@ async function validateExtensionAudio(url, track) {
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.2.0' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.2.1' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -691,27 +690,28 @@ async function resolveAudio(track, exclude) {
   const deadline = Date.now() + RESOLVE_BUDGET_MS;
   const leftMs = () => deadline - Date.now();
   await ensurePreinstalledExtensions('primeira reprodução');
-  // Exclusões vindas do aparelho (fonte/candidato que devolveu áudio
-  // curto) + cache de rejeitados do servidor. Aceita o formato novo
-  // { extensions: [], candidates: [] } e o antigo excludeExtension.
+  // Exclusões vindas do aparelho: só o candidato que devolveu áudio
+  // curto é pulado; a Melzo — JioSaavn continua sendo tentada (é a
+  // única fonte, excluí-la não deixaria nenhuma). Nomes de outras
+  // fontes vindos de clientes antigos são ignorados por completo —
+  // não entram na resolução nem no diagnóstico.
   const rejected = rejectedSet(track);
-  const excludedExtensions = new Set();
   const excludedCandidates = new Set(rejected.keys());
-  if (typeof exclude === 'string' && exclude) excludedExtensions.add(exclude);
+  let hasExclusions = false;
   if (exclude && typeof exclude === 'object') {
-    for (const name of exclude.extensions || []) if (name) excludedExtensions.add(String(name));
+    if ((exclude.extensions || []).length) hasExclusions = true;
     for (const candidate of exclude.candidates || []) if (candidate) {
+      hasExclusions = true;
       excludedCandidates.add(String(candidate));
       rejected.set(String(candidate), Date.now());
     }
-  }
+  } else if (typeof exclude === 'string' && exclude) hasExclusions = true;
   // Cache de resolução: acerto recente (10min) toca sem gastar rede;
   // falha recente (90s) responde na hora em vez de martelar as fontes.
-  // Com exclusões (tentando outra fonte) o cache nunca entra.
+  // Com exclusões (candidato curto pulado) o cache nunca entra.
   const cacheKey = trackKey(track) + '|' + prefs.qualityKbps + '|' +
     (prefs.strict ? 'rigoroso' : 'solto');
-  const useCache = !excludedExtensions.size &&
-    !(exclude && typeof exclude === 'object' && (exclude.candidates || []).length);
+  const useCache = !hasExclusions;
   if (useCache) {
     const cached = resolveCache.get(cacheKey);
     if (cached && cached.kind === 'hit')
@@ -720,13 +720,13 @@ async function resolveAudio(track, exclude) {
       return Object.assign({}, cached.value, { cached: true, prefs,
         error: cached.value.error + ' (falha recente, guardada por 90s; tente de novo já já)' });
   }
-  // Fonte única: só a Melzo — JioSaavn entra na resolução de áudio,
-  // mesmo que outra extensão seja instalada manualmente depois.
-  // Sem corrida entre fontes, sem ondas longas: no máximo duas
-  // tentativas dela (título limpo e, se responder rápido sem achar,
-  // título sem pontuação), sempre guardando tempo para a reserva.
+  // Fonte única de verdade: só a Melzo — JioSaavn entra na resolução
+  // de áudio, mesmo que outra extensão seja instalada manualmente
+  // depois. Sem corrida, sem reserva: no máximo duas tentativas dela
+  // (título limpo e, se responder rápido sem achar, título sem
+  // pontuação). Se ela não resolver, o erro é mostrado e nada toca.
   const exts = listExtensions().filter((e) =>
-    e.active && isSingleSourceExtension(e) && !excludedExtensions.has(e.name));
+    e.active && isSingleSourceExtension(e));
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const titles = [...new Set([cleanTitle, plainTitle].filter(Boolean))].slice(0, 2);
@@ -735,19 +735,12 @@ async function resolveAudio(track, exclude) {
   const waves = exts.length ? titles.map((title) => ({ exts, title })) : [];
   const diagByExtension = new Map();
   const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
-  for (const name of excludedExtensions)
-    diagByExtension.set(name, { extension: name, ok: false,
-      error: 'excluída nesta tentativa (devolveu áudio curto)', http: [] });
   let waveIndex = 0;
   for (const wave of waves) {
-    // A segunda tentativa só acontece se ainda sobrar tempo para a
-    // reserva interna tentar depois — ela é o último recurso e não
-    // pode mais ficar sem orçamento, como na captura do dono.
-    const reserveMs = waveIndex === 0 ? 0 : FALLBACK_RESERVE_MS;
-    if (leftMs() - reserveMs < 3000) break;
+    if (leftMs() < 3000) break;
     const waveTimeout = Math.max(3000, Math.min(
       waveIndex === 0 ? FIRST_REQUEST_TIMEOUT_MS : NEXT_REQUEST_TIMEOUT_MS,
-      leftMs() - reserveMs));
+      leftMs()));
     waveIndex++;
     const results = await Promise.all(wave.exts.map(async (ext, order) => {
       if (rateLimitedSources.has(ext.name)) return null;
@@ -787,7 +780,7 @@ async function resolveAudio(track, exclude) {
           error: 'candidato curto já rejeitado nesta faixa, pulado', http: [] });
         return null;
       }
-      // Mesma pontuação da reserva para o candidato informado:
+      // Pontuação de casamento para o candidato informado:
       // outra versão (live/cover/remix...) não toca disfarçada.
       const match = evaluateExtensionResult(track, r.result, prefs);
       if (match && !match.ok) {
@@ -816,8 +809,8 @@ async function resolveAudio(track, exclude) {
       .sort((a, b) => b.matchScore - a.matchScore || a.order - b.order);
     if (!candidates.length) {
       // Se a JioSaavn não respondeu a tempo ou pediu espera, repetir
-      // com outro título só queimaria o tempo da reserva: vai direto
-      // para ela. Título alternativo só após "não encontrou" rápido.
+      // com outro título só queimaria orçamento: para aqui. Título
+      // alternativo só após "não encontrou" rápido.
       const diag = diagByExtension.get(exts[0] && exts[0].name);
       if (rateLimitedSources.size ||
           (diag && /não respondeu a tempo|aguarde/i.test(diag.error || ''))) break;
@@ -831,38 +824,11 @@ async function resolveAudio(track, exclude) {
       return answer;
     }
   }
-  if (!exts.length && !excludedExtensions.size) diagByExtension.set('Melzo — JioSaavn',
+  if (!exts.length) diagByExtension.set('Melzo — JioSaavn',
     { extension: 'Melzo — JioSaavn', ok: false, error: 'não está instalada ou está desativada', http: [] });
-  // Reserva interna: SoundCloud público, áudio completo no player do
-  // app, sem abrir site externo e sem prévia de 30s (rejeitada lá).
-  // Candidatos excluídos/rejeitados são pulados lá dentro também.
-  if (!excludedExtensions.has('SoundCloud (reserva interna)')) {
-    try {
-      const fallback = await resolveSoundCloud(
-        Object.assign({}, track, { title: cleanTitle }), [...excludedCandidates],
-        { strict: prefs.strict, qualityKbps: prefs.qualityKbps, deadline });
-      diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
-      const answer = Object.assign(fallback,
-        { diagnostics: [...diagByExtension.values()], prefs });
-      if (useCache) resolveCache.setHit(cacheKey, answer);
-      return answer;
-    } catch (err) {
-      const raw = String((err && err.message) || err);
-      const short = /orçamento|tempo/i.test(raw)
-        ? 'não deu tempo de confirmar um áudio completo'
-        : /client id|captcha|bloque/i.test(raw)
-          ? 'o SoundCloud recusou o pedido do servidor agora'
-          : 'não achou esta música completa';
-      diagByExtension.set('Reserva interna', { extension: 'Reserva interna',
-        ok: false, error: short, http: [] });
-    }
-  } else {
-    diagByExtension.set('Reserva interna', { extension: 'Reserva interna',
-      ok: false, error: 'excluída nesta tentativa (devolveu áudio curto)', http: [] });
-  }
   const failure = { ok: false,
     error: 'Não achei a música inteira agora — nada de prévia foi tocado.',
-    diagnostics: [...diagByExtension.values()].slice(0, 3), prefs };
+    diagnostics: [...diagByExtension.values()].slice(0, 1), prefs };
   if (useCache) resolveCache.setMiss(cacheKey, failure);
   return failure;
 }
@@ -1020,9 +986,6 @@ const server = http.createServer(async (req, res) => {
         (RECOMMENDED.find((e) => e.name === removing.name) || {}).slug);
       fs.rmSync(path.join(EXT_DIR, path.basename(String(id))), { recursive: true, force: true });
       return sendJson(res, 200, { ok: true, installed: listExtensions() });
-    }
-    if (p === '/api/fallback/soundcloud/stream' && req.method === 'GET') {
-      return streamSoundCloudHls(url.searchParams.get('t'), res, SECURITY_HEADERS);
     }
     if (p === '/api/resolve' && req.method === 'POST') {
       const { track } = await readJson(req);

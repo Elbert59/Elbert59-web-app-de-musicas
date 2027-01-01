@@ -376,7 +376,7 @@ function setPlayerState(html, isError) {
   const box = $('playerState');
   box.innerHTML = html ? '<div class="state-panel' + (isError ? ' error' : '') + '">' + html + '</div>' : '';
 }
-const MAX_RESOLVE_TRIES = 3; // JioSaavn -> reserva -> fim
+const MAX_RESOLVE_TRIES = 2; // JioSaavn de novo sem o candidato curto -> fim
 async function playAt(i, opts) {
   queueIndex = i;
   const t = queue[i]; if (!t) return;
@@ -403,8 +403,8 @@ async function playAt(i, opts) {
   audio.pause(); audio.removeAttribute('src');
   const started = Date.now();
   const note = attemptState.tries
-    ? 'A fonte anterior devolveu áudio curto e foi excluída — tentando a reserva. Sem prévia: ou toca inteira, ou mostra o erro.'
-    : 'Fonte única: Melzo — JioSaavn, com a reserva interna como último recurso. Sem prévia: ou toca inteira, ou mostra o erro.';
+    ? 'O áudio anterior era curto e foi descartado — tentando de novo na Melzo — JioSaavn. Sem prévia: ou toca inteira, ou mostra o erro.'
+    : 'Fonte única: Melzo — JioSaavn. Sem prévia: ou toca inteira, ou mostra o erro.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
     '<p class="muted"><span id="loadSecs">0</span>s · ' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
@@ -520,19 +520,18 @@ audio.addEventListener('loadedmetadata', () => {
   const expected = Number(currentTrack && currentTrack.durationSeconds) || 0;
   const actual = Number(audio.duration) || 0;
   if (expected > 60 && actual > 0 && (actual < 60 || actual < expected * 0.8)) {
-    // Áudio curto no aparelho: exclui fonte+candidato e pede outra
-    // resolução sozinho, até achar completo ou esgotar as fontes.
+    // Áudio curto no aparelho: descarta só o candidato e pede outra
+    // resolução à Melzo — JioSaavn (única fonte), até achar completo.
     audio.pause(); audio.removeAttribute('src'); audio.load();
     resolveCache.delete(currentTrack.id);
     $('playerSource').textContent = '';
     if (!attemptState || attemptState.trackId !== currentTrack.id)
       attemptState = { trackId: currentTrack.id, extensions: new Set(),
         candidates: new Set(), diagnostics: [], tries: 0 };
-    if (currentExtension) attemptState.extensions.add(currentExtension);
     if (currentCandidate) attemptState.candidates.add(currentCandidate);
     attemptState.diagnostics.push({ extension: currentExtension || 'Fonte',
       error: 'devolveu só ' + Math.round(actual) + 's de ' +
-        Math.round(expected) + 's — excluída' });
+        Math.round(expected) + 's — candidato descartado' });
     if (attemptState.tries < MAX_RESOLVE_TRIES) {
       playAt(queueIndex, { keepAttempt: true });
       return;
@@ -1018,7 +1017,7 @@ async function loadExtensions() {
        'Diagnóstico das extensões') + '</span>' +
       '<p class="muted">' + esc(bootstrap.message || 'Só a Melzo — JioSaavn é pré-instalada e usada na reprodução. As outras ficam na loja para instalar manualmente.') + '</p>' +
       (states ? '<p class="muted">' + states + '</p>' : '') +
-      '<p class="muted">Instalar outra extensão não muda a fonte de reprodução: continua só a Melzo — JioSaavn, com a reserva interna como último recurso.</p>';
+      '<p class="muted">Instalar outra extensão não muda a fonte de reprodução: continua só a Melzo — JioSaavn, sem reserva.</p>';
   }
   clearTimeout(extensionPollTimer);
   if (bootstrap.status === 'installing') {
@@ -1427,6 +1426,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.2.0', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.2.1', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

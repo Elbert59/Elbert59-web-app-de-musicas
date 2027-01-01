@@ -17,8 +17,8 @@ npm start
 ```
 
 Abra http://localhost:3000 — o servidor pré-instala sozinho só a
-**Melzo — JioSaavn**, que é a única fonte de extensão da reprodução
-(com a reserva interna como último recurso). Busque uma música e
+**Melzo — JioSaavn**, que é a única fonte da reprodução, sem
+nenhuma reserva. Busque uma música e
 toque; na aba **Extensões** dá para ver o diagnóstico, testar,
 desativar ou remover, e instalar manualmente as outras da loja —
 mas elas não entram na resolução de áudio. Instalações manuais
@@ -157,15 +157,12 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   `require`/`process`/arquivos; `myspoti.http` é síncrono como na API
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
-- **Áudio completo**: fonte única, sem corrida — a **Melzo — JioSaavn**
-  tenta no máximo duas vezes (a segunda só com título alternativo e
-  resposta rápida da primeira) e, se não resolver, entra a **reserva
-  interna do SoundCloud público** com tempo guardado no orçamento:
-  busca sem login e toca o áudio completo no player do app,
-  rejeitando prévia de 30s, remix/versão alterada e duração que não
-  casa; stream criptografado não é contornado. Se nada resolver, a
-  tela mostra um **diagnóstico curto** (JioSaavn e reserva, uma frase
-  por fonte) — nunca toca prévia.
+- **Áudio completo**: fonte única de verdade, sem corrida e sem
+  reserva — só a **Melzo — JioSaavn** tenta no máximo duas vezes (a
+  segunda só com título alternativo e resposta rápida da primeira),
+  rejeitando prévia/áudio curto, remix/versão alterada e duração que
+  não casa. Se ela não resolver, a tela mostra um **diagnóstico
+  curto só da JioSaavn** e nada toca — nunca toca prévia.
 - **Conta e login**: tela rápida dentro do app com nome/e-mail (nunca
   senha) cria o perfil local e entra direto; **Entrar no Spotify**
   usa a mesma guia — fluxo oficial de autorização com retorno e
@@ -202,9 +199,9 @@ CHANGELOG.md       histórico de versões
 lib/spotify.js     OAuth oficial PKCE + sincronização completa
 lib/public-profile.js perfil público por link, sem login
 lib/runner.js      executor isolado de extensão (processo filho)
-lib/soundcloud.js  reserva interna: SoundCloud público sem prévia
 lib/match.js       pontuação de casamento título/artista/duração/álbum
 lib/rate-limit.js  janela de pedidos por fonte, com espera e diagnóstico
+lib/resolve-cache.js cache de resolução (acerto 10min, falha 90s)
 lib/zip.js         leitor ZIP mínimo
 public/            interface (index.html, styles.css, app.js, profile-sync.js, sw.js)
 data/              extensões instaladas (gerado, fora do Git)

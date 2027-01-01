@@ -1,3 +1,21 @@
+## 3.2.1 — reserva interna removida: só Melzo — JioSaavn
+
+A pedido do dono, depois de uma música abrir pela reserva com só
+9 segundos:
+
+- **Reserva interna removida por completo da resolução** (módulo,
+  rota de stream e variáveis de ambiente apagados). Fonte única de
+  verdade: só a **Melzo — JioSaavn** resolve o áudio; se ela não
+  achar a música inteira, o erro aparece e nada toca — sem fallback.
+- **Player e erro sem citar a reserva**: textos atualizados e
+  **diagnóstico só da JioSaavn**, uma frase clara. Exclusões de
+  outras fontes vindas de clientes antigos são ignoradas (não entram
+  na resolução nem no diagnóstico); áudio curto no aparelho descarta
+  só o candidato e tenta de novo na JioSaavn.
+- A **loja continua igual** (17 extensões para instalação manual),
+  mas instalar outra não muda a fonte de reprodução.
+- Cache da interface atualizado para `musicas-shell-v3.2.1`.
+
 ## 3.2.0 — fonte única: só Melzo — JioSaavn
 
 A pedido do dono, depois de uma resolução em que várias fontes deram
