@@ -16,9 +16,10 @@ node server.js
 npm start
 ```
 
-Abra http://localhost:3000 — o servidor pré-instala sozinho as duas
-fontes da reprodução, nesta ordem: **Melzo — JioSaavn** e
-**Melzo — Spotify Pro**, sem SoundCloud e sem nenhuma reserva. Busque uma música e
+Abra http://localhost:3000 — o servidor pré-instala sozinho as quatro
+fontes da reprodução, nesta ordem: **Melzo — JioSaavn**, **Melzo —
+Spotify Pro**, **Melzo Upgrade** e **YouTube Music Download Helper**,
+sem SoundCloud e sem nenhuma reserva. Busque uma música e
 toque; na aba **Extensões** dá para ver o diagnóstico, testar,
 desativar ou remover, e instalar manualmente as outras da loja —
 mas elas não entram na resolução de áudio. Instalações manuais
@@ -127,8 +128,9 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
 
 > ⚠️ Em hospedagem gratuita o disco costuma ser temporário: extensões
 > instaladas somem a cada novo deploy/reinício. Por isso o servidor
-> pré-instala automaticamente as duas fontes (**Melzo — JioSaavn** e
-> **Melzo — Spotify Pro**, nesta ordem),
+> pré-instala automaticamente as quatro fontes (**Melzo — JioSaavn**,
+> **Melzo — Spotify Pro**, **Melzo Upgrade** e **YouTube Music
+> Download Helper**, nesta ordem),
 > com log e diagnóstico na loja; se a rede falhar, abrir a loja de
 > novo tenta completar. Instalações manuais extras ainda somem sem
 > volume persistente.
@@ -148,10 +150,11 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   com progresso fino na base, fila, temporizador de sono, velocidade,
   gestos (deslizar p/ baixo minimiza, lados trocam), atalhos de
   teclado (espaço/setas) e Media Session. Sem prévia nunca.
-- **Extensões Myspoti**: só a **Melzo — JioSaavn** e a **Melzo —
-  Spotify Pro** são pré-instaladas na inicialização (disco temporário;
-  remoção manual é respeitada) e são as duas únicas fontes da
-  reprodução. A loja continua com as outras 15 para instalação manual
+- **Extensões Myspoti**: só **Melzo — JioSaavn**, **Melzo — Spotify
+  Pro**, **Melzo Upgrade** e **YouTube Music Download Helper** são
+  pré-instaladas na inicialização (disco temporário; remoção manual é
+  respeitada) e são as quatro únicas fontes da reprodução. A loja
+  continua com as outras 13 para instalação manual
   por link de repositório GitHub ou ZIP (`manifest.json` + `main.js`),
   sempre com confirmação das permissões antes de rodar — mas instalar
   outra não muda as fontes.
@@ -159,11 +162,12 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   `require`/`process`/arquivos; `myspoti.http` é síncrono como na API
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
-- **Áudio completo**: duas fontes sequenciais, sem corrida, sem
-  SoundCloud e sem reserva — a **Melzo — JioSaavn** tenta primeiro
-  (rápida, com teto próprio de tempo); se não achar, a **Melzo —
-  Spotify Pro** tenta com prazo generoso. Variante de título/artista
-  só após resposta rápida sem achar. Rejeita prévia/áudio curto,
+- **Áudio completo**: quatro fontes sequenciais, sem corrida, sem
+  SoundCloud e sem reserva — **JioSaavn** (teto 18s), **Spotify Pro**
+  (30s), **Melzo Upgrade** (16s) e **YouTube Music Download Helper**
+  (32s, pelo gancho de download, usando o arquivo completo para
+  tocar), dentro de um orçamento total de 105s. Variante de
+  título/artista só após resposta rápida sem achar. Rejeita prévia/áudio curto,
   remix/versão alterada e duração que não casa. Se nenhuma resolver,
   a tela mostra um **diagnóstico curto por fonte** e nada toca —
   nunca toca prévia.

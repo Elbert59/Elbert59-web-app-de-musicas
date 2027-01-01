@@ -1,3 +1,41 @@
+## 3.5.0 — quatro fontes: JioSaavn, Spotify Pro, Upgrade e Helper
+
+A pedido do dono, **YouTube Music Download Helper** e **Melzo
+Upgrade** foram instaladas junto da **Melzo — JioSaavn** e da
+**Melzo — Spotify Pro**:
+
+- **Quatro únicas fontes ativas/pré-instaladas**, nesta ordem:
+  JioSaavn, Spotify Pro, Melzo Upgrade e YouTube Music Download
+  Helper. Sem SoundCloud e sem reserva; as outras continuam na loja
+  para instalação manual, mas não entram na resolução.
+- **Migração 3.5.0 (uma vez)**: remove do servidor qualquer extensão
+  que não seja uma das quatro, reativa as presentes com prioridades
+  1–4 e limpa remoção antiga das quatro — Helper e Upgrade são
+  instaladas sozinhas na hospedagem. Instalação manual posterior não
+  é apagada nos reinícios seguintes.
+- **Resolução sequencial, sem conflito**: teto por fonte dentro do
+  orçamento total de 105s — JioSaavn 18s, Spotify Pro 30s, Melzo
+  Upgrade 16s e Helper 32s. Variante de título/artista só nas duas
+  primeiras e só após resposta rápida sem achar; tempo esgotado ou
+  limite de pedidos passa direto para a próxima fonte.
+- **Helper pelo download-source**: ela só fornece esse gancho, então
+  o app normaliza a lista de arquivos dela e usa o arquivo completo
+  para tocar, com a mesma validação de casamento e bytes. O teste da
+  loja também aceita esse retorno.
+- **Diagnóstico curto por fonte** (no máximo as quatro), casamento
+  rigoroso, validação de bytes e **sem prévia** mantidos.
+- Cache da interface atualizado para `musicas-shell-v3.5.0`.
+
+Teste real local (cada fonte separada, seis músicas): só a JioSaavn
+resolveu, “Tum Hi Ho” inteira em 5,2s (AAC, ~10 MB). Nas outras
+cinco, a busca JioSaavn respondeu HTTP 200 sem ter a gravação. As
+três fontes de YouTube Music não resolveram nenhuma neste ambiente:
+`music.youtube.com` respondeu HTTP 403/sem resposta e várias
+chamadas estouraram o teto — bloqueio de IP de datacenter, não
+conflito entre extensões. Na resolução integrada, “Cedo Ou Tarde”
+passou pelas quatro em 60,5s com diagnóstico curto de cada uma e
+nada tocou.
+
 ## 3.4.0 — Melzo — Spotify Pro de volta, junto da JioSaavn
 
 A análise da 3.3.0 provou que o limite era catálogo: o JioSaavn não
