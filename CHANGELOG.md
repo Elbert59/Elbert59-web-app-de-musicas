@@ -1,3 +1,18 @@
+## 3.7.1 — login sempre na mesma guia
+
+No celular, o login do YouTube abria outra guia. Correção:
+
+- **Entrar no YouTube** e **Entrar no Spotify** deixaram de ser
+  links (`<a href>`) e viraram **botões** que navegam direto com
+  `location.href` na **mesma guia** — sem `target="_blank"` e sem
+  `window.open` em lugar nenhum do app. O botão **Sincronizar com
+  Spotify** já usava `location.href` e foi conferido.
+- O service worker não intercepta mais navegação para outro site
+  (login do Google/Spotify segue direto pelo navegador, na mesma
+  guia); a página reserva de login do Spotify declara
+  `target="_self"` explicitamente.
+- Cache da interface `musicas-shell-v3.7.1`.
+
 ## 3.7.0 — login oficial do YouTube/Google
 
 - **Tela “Entrar no YouTube”**, acessível pela tela de entrada e pela

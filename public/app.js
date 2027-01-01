@@ -1212,6 +1212,12 @@ function armSpotifyLoginWait() {
   $('loginError').hidden = true;
   setLoginWaiting('Aguardando você voltar do Spotify…');
 }
+function goSpotifyLogin() {
+  armSpotifyLoginWait();
+  // Botão + navegação direta: nunca link que o navegador possa
+  // transformar em outra guia. Sai e volta nesta mesma guia.
+  location.href = '/auth/spotify/login';
+}
 function handleSpotifyLoginReturn() {
   if (spotifyLoginChecking) return;
   const pendingAt = store.get('spotifyLoginPendingAt', null);
@@ -1325,6 +1331,11 @@ function armYouTubeLoginWait() {
   const err = $('youtubeLoginError');
   if (err) err.hidden = true;
   setYouTubeLoginWaiting('Aguardando você voltar do YouTube…');
+}
+function goYouTubeLogin() {
+  armYouTubeLoginWait();
+  // Botão + navegação direta na mesma guia, sem nova aba/guia.
+  location.href = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
 }
 function handleYouTubeLoginReturn(restored) {
   if (youtubeLoginChecking) return;
@@ -1447,10 +1458,10 @@ function showLogin(force) {
   if (force) window.scrollTo(0, 0);
 }
 function hideLogin() { $('loginScreen').hidden = true; }
-$('spotifyLoginBtn').addEventListener('click', armSpotifyLoginWait);
+$('spotifyLoginBtn').addEventListener('click', goSpotifyLogin);
 if ($('youtubeLoginOpenBtn')) $('youtubeLoginOpenBtn').addEventListener('click', showYouTubeLogin);
 if ($('youtubeLibraryLoginBtn')) $('youtubeLibraryLoginBtn').addEventListener('click', showYouTubeLogin);
-if ($('youtubeLoginBtn')) $('youtubeLoginBtn').addEventListener('click', armYouTubeLoginWait);
+if ($('youtubeLoginBtn')) $('youtubeLoginBtn').addEventListener('click', goYouTubeLogin);
 if ($('youtubeConfirmedLoginBtn')) $('youtubeConfirmedLoginBtn').addEventListener('click', completeYouTubeLogin);
 if ($('youtubeUndoBtn')) $('youtubeUndoBtn').addEventListener('click', undoYouTubeAccount);
 if ($('youtubeLoginBackBtn')) $('youtubeLoginBackBtn').addEventListener('click', () => {
@@ -1580,6 +1591,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.7.0', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.7.1', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

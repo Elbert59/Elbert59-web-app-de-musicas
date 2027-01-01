@@ -213,7 +213,7 @@ h1{font-size:2rem;margin:.5rem 0 1rem}h2{margin:1.6rem 0 .7rem;font-size:1.35rem
 .spotify-official-btn{background:transparent;color:#fff;border:1px solid #727272}
 .spotify-official-btn:hover{background:#1a1a1a;border-color:#fff}
 .spotify-login-btn{width:100%;background:var(--green);color:#000;font-weight:800;font-size:1.08rem;padding:1rem;border-radius:999px}
-.spotify-login-btn{display:block;text-align:center;text-decoration:none;box-sizing:border-box}
+.spotify-login-btn{display:block;text-align:center;text-decoration:none;box-sizing:border-box;cursor:pointer}
 .spotify-login-btn:hover{background:#3be477}
 .login-waiting{color:#e6e6e6;background:rgba(30,215,96,.12);border:1px solid rgba(30,215,96,.35);border-radius:14px;padding:.85rem;margin:1rem 0 0;line-height:1.4}
 .login-waiting[hidden]{display:none}

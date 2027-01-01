@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Web App de Músicas</title>
-<link rel="stylesheet" href="/styles.css?v=3.7.0">
+<link rel="stylesheet" href="/styles.css?v=3.7.1">
 </head>
 <body>
 <div id="loginScreen" hidden>
@@ -21,7 +21,7 @@
       <button id="addAccountBtn" class="spotify-login-btn" type="submit">Adicionar conta e entrar</button>
     </form>
     <div class="login-divider" aria-hidden="true"><span>ou</span></div>
-    <a id="spotifyLoginBtn" class="spotify-login-btn spotify-official-btn" href="/auth/spotify/login">Entrar no Spotify</a>
+    <button id="spotifyLoginBtn" class="spotify-login-btn spotify-official-btn" type="button">Entrar no Spotify</button>
     <button id="youtubeLoginOpenBtn" class="spotify-login-btn youtube-official-btn" type="button">Entrar no YouTube</button>
     <p id="loginWaiting" class="login-waiting" role="status" aria-live="polite" hidden></p>
     <button id="confirmedLoginBtn" class="confirmed-login-btn" hidden>Já entrei na minha conta</button>
@@ -35,7 +35,7 @@
     <div class="login-logo youtube-logo" aria-hidden="true">▶</div>
     <h1>Entrar no YouTube</h1>
     <p class="login-sub">Adicione sua conta pela página oficial do Google, igual ao fluxo do Spotify: você sai nesta mesma guia, entra no YouTube e depois volta para cá.</p>
-    <a id="youtubeLoginBtn" class="spotify-login-btn youtube-login-btn" href="https://accounts.google.com/ServiceLogin?service=youtube&amp;continue=https%3A%2F%2Fwww.youtube.com%2F">Entrar no YouTube</a>
+    <button id="youtubeLoginBtn" class="spotify-login-btn youtube-login-btn" type="button">Entrar no YouTube</button>
     <p id="youtubeLoginWaiting" class="login-waiting" role="status" aria-live="polite" hidden></p>
     <button id="youtubeConfirmedLoginBtn" class="confirmed-login-btn" type="button" hidden>Já entrei na minha conta</button>
     <p class="muted login-note">A senha do Google nunca é pedida dentro do app e nenhum cookie é capturado. Ao voltar, o app só marca neste aparelho que a conta foi adicionada. Esse login fica no seu navegador e não transfere a sessão para o servidor, então ele não garante sozinho que o YouTube libere o áudio para a hospedagem.</p>
@@ -332,7 +332,7 @@
     <audio id="audio" preload="auto"></audio>
   </div>
 </div>
-<script src="/profile-sync.js?v=3.7.0"></script>
-<script src="/app.js?v=3.7.0"></script>
+<script src="/profile-sync.js?v=3.7.1"></script>
+<script src="/app.js?v=3.7.1"></script>
 </body>
 </html>
