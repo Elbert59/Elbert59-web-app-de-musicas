@@ -993,9 +993,34 @@ async function loadExtensions() {
       : pre ? 'Estado: ' + pre.state + (pre.error ? ' — ' + pre.error : '') : 'Não instalada';
     const el = document.createElement('div'); el.className = 'ext-card';
     el.innerHTML = '<div class="title">' + esc(e.name) + '</div><div class="sub">' + esc(e.blurb) + '</div>' +
-      '<div class="sub">' + esc(state) + '</div>' +
-      '<button class="primary">' + (found ? 'Reinstalar' : 'Instalar') + '</button>';
-    el.querySelector('button').addEventListener('click', () => previewExtension({ link: e.repo }));
+      '<div class="sub extension-state">' + esc(state) + '</div>' +
+      '<div class="extension-actions">' +
+      (found
+        ? '<button class="primary reinstall">Reinstalar</button><button class="remove-extension">Desinstalar</button>'
+        : '<button class="primary install-extension">Instalar</button>') +
+      '</div>';
+    const installBtn = el.querySelector('.install-extension, .reinstall');
+    if (installBtn) installBtn.addEventListener('click', () => previewExtension({ link: e.repo }));
+    const removeBtn = el.querySelector('.remove-extension');
+    if (removeBtn) removeBtn.addEventListener('click', async () => {
+      if (!confirm('Desinstalar ' + e.name + '?')) return;
+      removeBtn.disabled = true;
+      removeBtn.textContent = 'Desinstalando…';
+      try {
+        const response = await fetch('/api/extensions/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: found.id })
+        });
+        const result = await response.json();
+        if (!response.ok || result.error) throw new Error(result.error || 'Falha ao desinstalar.');
+        await loadExtensions();
+      } catch (err) {
+        removeBtn.disabled = false;
+        removeBtn.textContent = 'Desinstalar';
+        el.querySelector('.extension-state').textContent = 'Erro ao desinstalar: ' + err.message;
+      }
+    });
     rec.appendChild(el);
   });
 
