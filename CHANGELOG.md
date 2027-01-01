@@ -1,3 +1,30 @@
+## 3.1.1 — casamento de candidato e limite de pedidos
+
+- **Pontuação de casamento em todas as fontes** (`lib/match.js`,
+  implementação própria): título, artista, duração e álbum pontuam
+  separados; candidato de **outra versão** (ao vivo/live, cover,
+  remix, acústico, karaokê, slowed, nightcore etc.) é rejeitado
+  quando a faixa original não tem essa palavra; **remaster só perde
+  pontos**, não é rejeitado. Vale para a reserva SoundCloud e para
+  qualquer extensão que informe título/artista/álbum/duração/ISRC do
+  candidato — e, numa onda, vence o melhor casamento, não o primeiro.
+- **ISRC primeiro**: quando o catálogo informa o ISRC (Deezer/Spotify),
+  ele abre o plano de busca, vai no payload para as extensões e, na
+  reserva, ISRC igual confirma a gravação e ISRC diferente rejeita.
+- **Idioma da faixa com reserva em inglês**: o plano de busca detecta
+  o idioma provável (alfabeto/palavras; português ganha consultas
+  "completa/oficial") e ordena as consultas nesse idioma antes do
+  inglês.
+- **Limite de pedidos com espera e diagnóstico claro**
+  (`lib/rate-limit.js`): janela por fonte no servidor e na reserva,
+  buscas da reserva em lotes pequenos parando cedo com candidato
+  forte, HTTP 429 respeita o `Retry-After` (espera curta e tenta de
+  novo; espera longa vira "aguarde Xs" no diagnóstico, nunca um falso
+  "não encontrou"). O executor agora espera de verdade quando a
+  extensão pede (`util.sleep`), entende o outcome `rate-limited` e
+  devolve os cabeçalhos da resposta (sem cookie) à extensão.
+- Cache da interface atualizado para `musicas-shell-v3.1.1`.
+
 ## 3.1.0 — loja de extensões completa, por categoria e com busca
 
 - **17 extensões na loja**, organizadas em **Áudio** (13), **Letra**,

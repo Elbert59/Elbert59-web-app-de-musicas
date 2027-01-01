@@ -15,6 +15,15 @@ const { unzip } = require('./lib/zip');
 const { createSpotifyAuth } = require('./lib/spotify');
 const { fetchPublicProfile } = require('./lib/public-profile');
 const { resolveSoundCloud, streamSoundCloudHls } = require('./lib/soundcloud');
+const { evaluateCandidate, buildSearchPlan } = require('./lib/match');
+const { SlidingWindowLimiter, rateLimitMessage } = require('./lib/rate-limit');
+
+// Janela de pedidos por fonte: esperar um pouco antes de chamar a
+// extensão de novo evita bloqueio e o falso "não encontrou".
+const sourceLimiter = new SlidingWindowLimiter({
+  limit: Number(process.env.SOURCE_RATE_LIMIT_PER_MINUTE || 45),
+  windowMs: 60000,
+});
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -99,7 +108,7 @@ function itunesTrack(d) {
     artistId: d.artistId ? 'itunes-artist:' + d.artistId : null,
     album: d.collectionName, albumId: d.collectionId ? 'itunes-album:' + d.collectionId : null,
     cover: (d.artworkUrl100 || '').replace('100x100', '600x600'),
-    durationSeconds: d.trackTimeMillis ? Math.round(d.trackTimeMillis / 1000) : null,
+    durationSeconds: d.trackTimeMillis ? Math.round(d.trackTimeMillis / 1000) : null, isrc: d.isrc || null,
     year: d.releaseDate ? d.releaseDate.slice(0, 4) : null, source: 'Apple Music' };
 }
 async function searchCatalog(q) {
@@ -125,7 +134,7 @@ async function searchCatalog(q) {
     artistId: d.artist ? 'deezer-artist:' + d.artist.id : null,
     album: d.album && d.album.title, albumId: d.album ? 'deezer-album:' + d.album.id : null,
     cover: d.album && (d.album.cover_big || d.album.cover_medium),
-    durationSeconds: d.duration || null, rank: d.rank || 0, source: 'Deezer',
+    durationSeconds: d.duration || null, isrc: d.isrc || null, rank: d.rank || 0, source: 'Deezer',
   });
   const artists = []; const seenA = new Set();
   const pushA = (a) => { const k = norm(a.title); if (!a.title || seenA.has(k)) return; seenA.add(k); artists.push(a); };
@@ -218,7 +227,7 @@ async function albumTracks(id, title, artist) {
       const d = await fetchJson('https://api.deezer.com/album/' + id.split(':')[1]);
       const tracks = ((d.tracks && d.tracks.data) || []).map((x) => ({
         id: 'deezer:' + x.id, kind: 'track', title: x.title, artist: x.artist && x.artist.name,
-        album: d.title, cover: d.cover_big || d.cover_medium, durationSeconds: x.duration || null, source: 'Deezer' }));
+        album: d.title, cover: d.cover_big || d.cover_medium, durationSeconds: x.duration || null, isrc: x.isrc || null, source: 'Deezer' }));
       if (tracks.length) return { album: { id, title: d.title, artist: d.artist && d.artist.name, cover: d.cover_big }, tracks };
     } catch { /* cai para busca */ }
   }
@@ -499,15 +508,28 @@ function describeHttpTrace(http) {
     (h.note ? ' (' + h.note + ')' : '') +
     (!h.status && h.error ? ' (' + String(h.error).slice(0, 120) + ')' : '')).join('; ');
 }
-function describeExtensionFailure(r) {
+function rateLimitRetryMs(r) {
   const result = r && r.result;
+  if (result && (result.outcome === 'rate-limited' || result.type === 'rate-limited'))
+    return Number(result.retryAfterMs) || 60000;
+  const trace = Array.isArray(r && r.http) ? r.http : [];
+  const limited = trace.find((h) => h.status === 429 || h.note === 'limite de pedidos');
+  if (limited) return Number(limited.retryAfterMs) || 60000;
+  const text = String((result && (result.error || result.message || result.detail)) || (r && r.error) || '');
+  if (/rate.?limit|too many requests|limite de pedidos|requests in a minute/i.test(text)) return 60000;
+  return 0;
+}
+function describeExtensionFailure(r, extensionName) {
+  const result = r && r.result;
+  const retryMs = rateLimitRetryMs(r);
+  if (retryMs) return rateLimitMessage(extensionName || 'a fonte', retryMs);
   let own = (result && (result.error || result.message || result.reason || result.detail)) || (r && r.error) || '';
   if (!own && result && result.type === 'wait')
     own = 'pediu para aguardar rede/online (não resolveu nesta chamada)';
   if (!own && result && result.type && result.type !== 'ok')
     own = 'retornou "' + result.type + '"' + (result.code ? ' (' + result.code + ')' : '');
   const trace = describeHttpTrace(r && r.http);
-  const blocked = Array.isArray(r && r.http) && r.http.some((h) => [401, 403, 429].includes(h.status) || h.note);
+  const blocked = Array.isArray(r && r.http) && r.http.some((h) => [401, 403].includes(h.status) || h.note);
   let base;
   if (own && !/^não encontrou/i.test(String(own))) base = String(own).slice(0, 220);
   else if (blocked) base = 'o serviço recusou o pedido do servidor (provável bloqueio de IP de datacenter)';
@@ -516,12 +538,36 @@ function describeExtensionFailure(r) {
   return trace ? base + ' — ' + trace : base;
 }
 
+// Metadados do candidato que a fonte informou (quando informa):
+// título/artista/álbum/duração/ISRC passam pela mesma pontuação da
+// reserva. Sem metadado, quem valida é bytes + trava do player.
+function extensionCandidate(track, result) {
+  if (!result || typeof result !== 'object') return null;
+  const title = result.matchedTitle || result.title || result.name || '';
+  const artist = result.matchedArtist || result.artist || result.channel || result.uploader || '';
+  const hasMeta = Boolean(title || artist || result.album || result.isrc || result.isrcMatched);
+  if (!hasMeta) return null;
+  return {
+    title: title || track.title,
+    artist,
+    artists: result.artists || (artist ? [artist] : []),
+    album: result.album || '',
+    durationSeconds: result.durationSeconds || (result.durationMs ? result.durationMs / 1000 : 0),
+    isrc: result.isrc || (result.isrcMatched ? track.isrc : ''),
+  };
+}
+function evaluateExtensionResult(track, result) {
+  const candidate = extensionCandidate(track, result);
+  if (!candidate) return null;
+  return evaluateCandidate(track, candidate);
+}
+
 async function validateExtensionAudio(url, track) {
   const expected = Number(track.durationSeconds) || 0;
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.0.4' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.1.1' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -586,6 +632,9 @@ async function resolveAudio(track, exclude) {
   const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const titles = [...new Set([cleanTitle, track.title, plainTitle].filter(Boolean))];
   const brazilian = likelyBrazilian(track);
+  // Plano de busca compartilhado: ISRC primeiro, idioma da faixa e
+  // inglês de reserva. Vai no payload para a extensão usar se souber.
+  const searchPlan = buildSearchPlan(Object.assign({}, track, { title: cleanTitle }));
   const rank = (e) => {
     if (/aster|soundcloud/i.test(e.name)) return 0;
     if (/jiosaavn/i.test(e.name)) return brazilian ? 3 : 2;
@@ -605,20 +654,35 @@ async function resolveAudio(track, exclude) {
     if (exts.length) waves.push({ exts, title });
   }
   const diagByExtension = new Map();
+  const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
   for (const name of excludedExtensions)
     diagByExtension.set(name, { extension: name, ok: false,
       error: 'excluída nesta tentativa (devolveu áudio curto no aparelho)', http: [] });
   for (const wave of waves) {
-    const results = await Promise.all(wave.exts.map(async (ext) => {
+    const results = await Promise.all(wave.exts.map(async (ext, order) => {
+      if (rateLimitedSources.has(ext.name)) return null;
+      // Respeita a janela da fonte: espera curta ou diagnóstico claro.
+      const slot = await sourceLimiter.acquire(ext.name, { maxWaitMs: 2500 });
+      if (!slot.ok) {
+        rateLimitedSources.add(ext.name);
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          error: rateLimitMessage(ext.name, slot.retryAfterMs), http: [] });
+        return null;
+      }
       const r = await runExtension(ext.id, 'audio-source', {
-        id: track.id, title: wave.title, artist: track.artist, artists: [track.artist],
+        id: track.id, title: wave.title, artist: track.artist,
+        artists: track.artists && track.artists.length ? track.artists : [track.artist],
         album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
-        cover: track.cover,
+        cover: track.cover, isrc: searchPlan.isrc || undefined,
+        language: searchPlan.language, languages: searchPlan.languages,
+        searchQueries: searchPlan.queries,
       });
+      const retryMs = rateLimitRetryMs(r);
+      if (retryMs) { sourceLimiter.penalize(ext.name, retryMs); rateLimitedSources.add(ext.name); }
       const url = r.ok && r.result && (r.result.url || r.result.streamUrl);
       if (!url) {
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
-          error: describeExtensionFailure(r),
+          error: describeExtensionFailure(r, ext.name),
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
         return null;
       }
@@ -626,6 +690,16 @@ async function resolveAudio(track, exclude) {
       if (excludedCandidates.has(candidate)) {
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
           error: 'candidato curto já rejeitado nesta faixa, pulado', http: [] });
+        return null;
+      }
+      // Mesma pontuação da reserva para o candidato informado:
+      // outra versão (live/cover/remix...) não toca disfarçada.
+      const match = evaluateExtensionResult(track, r.result);
+      if (match && !match.ok) {
+        rejected.set(candidate, Date.now());
+        excludedCandidates.add(candidate);
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          error: 'candidato rejeitado pelo casamento: ' + match.reason, http: [] });
         return null;
       }
       const short = await validateExtensionAudio(url, track);
@@ -636,10 +710,19 @@ async function resolveAudio(track, exclude) {
         return null;
       }
       diagByExtension.set(ext.name, { extension: ext.name, ok: true, error: null, http: [] });
-      return { ok: true, url, extension: ext.name, candidate, mimeType: r.result.mimeType || null };
+      return { ok: true, url, extension: ext.name, candidate,
+        mimeType: r.result.mimeType || null, match: match || null,
+        // Sem metadado do candidato, a pontuação é neutra: uma fonte
+        // que comprovou o casamento ganha da que só devolveu a URL.
+        matchScore: match ? match.score : 65, order };
     }));
-    const winner = results.find(Boolean);
-    if (winner) return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
+    const candidates = results.filter(Boolean)
+      .sort((a, b) => b.matchScore - a.matchScore || a.order - b.order);
+    if (candidates.length) {
+      const winner = candidates[0];
+      delete winner.matchScore; delete winner.order;
+      return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
+    }
   }
   if (!exts.length && !excludedExtensions.size) diagByExtension.set('Extensões',
     { extension: 'Extensões', ok: false, error: 'nenhuma extensão ativa instalada', http: [] });
@@ -763,8 +846,11 @@ const server = http.createServer(async (req, res) => {
       const { track } = await readJson(req);
       await ensurePreinstalledExtensions('letra');
       for (const ext of listExtensions().filter((e) => e.active)) {
+        const plan = buildSearchPlan(track);
         const r = await runExtension(ext.id, 'lyrics', { title: track.title, artist: track.artist, album: track.album,
-          durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined });
+          durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
+          isrc: plan.isrc || undefined, language: plan.language, languages: plan.languages,
+          searchQueries: plan.queries });
         const lines = r.ok && r.result && (r.result.lines || r.result.synced || r.result.lyrics);
         if (lines) return sendJson(res, 200, { ok: true, extension: ext.name, lines });
       }

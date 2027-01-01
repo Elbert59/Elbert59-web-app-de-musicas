@@ -200,6 +200,8 @@ lib/spotify.js     OAuth oficial PKCE + sincronização completa
 lib/public-profile.js perfil público por link, sem login
 lib/runner.js      executor isolado de extensão (processo filho)
 lib/soundcloud.js  reserva interna: SoundCloud público sem prévia
+lib/match.js       pontuação de casamento título/artista/duração/álbum
+lib/rate-limit.js  janela de pedidos por fonte, com espera e diagnóstico
 lib/zip.js         leitor ZIP mínimo
 public/            interface (index.html, styles.css, app.js, profile-sync.js, sw.js)
 data/              extensões instaladas (gerado, fora do Git)
