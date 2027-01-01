@@ -507,7 +507,7 @@ async function validateExtensionAudio(url, track) {
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.0.3' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.0.4' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -518,17 +518,71 @@ async function validateExtensionAudio(url, track) {
   return null;
 }
 
+// Cache de candidatos curtos rejeitados por faixa: uma fonte que
+// devolveu prévia disfarçada nunca é repetida para a mesma música.
+const rejectedCandidates = new Map(); // trackKey -> Map(candidateKey -> ts)
+const REJECTED_TTL_MS = 6 * 60 * 60 * 1000;
+function trackKey(track) {
+  return [track.id || '', String(track.title || '').toLowerCase().trim(),
+    String(track.artist || '').toLowerCase().trim(),
+    Math.round(Number(track.durationSeconds) || 0)].join('|');
+}
+function rejectedSet(track) {
+  const key = trackKey(track);
+  const now = Date.now();
+  let set = rejectedCandidates.get(key);
+  if (!set) { set = new Map(); rejectedCandidates.set(key, set); }
+  for (const [candidate, ts] of set) if (now - ts > REJECTED_TTL_MS) set.delete(candidate);
+  return set;
+}
+function candidateKeyFor(extensionName, url) {
+  let hostPath = String(url || '');
+  try { const u = new URL(hostPath); hostPath = u.hostname + u.pathname; } catch { /* mantém cru */ }
+  return extensionName + '|' + hostPath;
+}
+// Repertório nacional: acentos, palavras em português ou artistas BR
+// conhecidos — SoundCloud/Aster e consultas "completa/oficial" primeiro,
+// JioSaavn (catálogo indiano) por último.
+const BR_ARTISTS = /nx zero|charlie brown|legiao urbana|engenheiros|skank|capital inicial|paralamas|titas|jorge (e|&) mateus|ze neto|henrique (e|&) juliano|marilia|gusttavo|anitta|ludmilla|ivete|claudia leitte|wesley safadao|simone|maiara|luisa sonza|pabllo|gloria groove|emicida|racionais|projota|anavitoria|melim|vitor kley|lagum|fresno|pitty|humberto gessinger|seu jorge|thiaguinho|ferrugem|pixote|sorriso maroto|grupo menos|diogo nogueira|zeca pagodinho|alcione|maria rita|caetano|gilberto gil|chico buarque|tom jobim|elis regina|tim maia|jorge ben|rita lee|raul seixas|cazuza|barao vermelho|ultraje|ira!|plebe rude|camisa de venus|rpm|lobinhos|kid abelha|biquini cavadao|jota quest|natiruts|o rappa|marcelo d2|criolo|bk|djonga|filipe ret|orochi|matue|veigh|mc |funk|sertanejo|forro|pagode|mpb/i;
+function likelyBrazilian(track) {
+  const text = [track.title, track.artist, track.album].filter(Boolean).join(' ');
+  if (BR_ARTISTS.test(text)) return true;
+  if (/[ãõçáéíóúâêôà]/i.test(text)) return true;
+  return /\b(amor|coracao|coração|saudade|voce|você|nao|não|meu|minha|vida|noite|cedo|tarde|agora|sempre|nunca|quero|vou|foi|ser|ter|bem|mal|deus|ceu|céu|sol|lua|mar|chao|chão)\b/i.test(text);
+}
+
 async function resolveAudio(track, exclude) {
   await ensurePreinstalledExtensions('primeira reprodução');
-  let exts = listExtensions().filter((e) => e.active);
-  if (exclude && exts.length > 1) exts = exts.filter((e) => e.name !== exclude);
+  // Exclusões vindas do aparelho (fonte/candidato que devolveu áudio
+  // curto) + cache de rejeitados do servidor. Aceita o formato novo
+  // { extensions: [], candidates: [] } e o antigo excludeExtension.
+  const rejected = rejectedSet(track);
+  const excludedExtensions = new Set();
+  const excludedCandidates = new Set(rejected.keys());
+  if (typeof exclude === 'string' && exclude) excludedExtensions.add(exclude);
+  if (exclude && typeof exclude === 'object') {
+    for (const name of exclude.extensions || []) if (name) excludedExtensions.add(String(name));
+    for (const candidate of exclude.candidates || []) if (candidate) {
+      excludedCandidates.add(String(candidate));
+      rejected.set(String(candidate), Date.now());
+    }
+  }
+  let exts = listExtensions().filter((e) => e.active && !excludedExtensions.has(e.name));
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const titles = [...new Set([cleanTitle, track.title, plainTitle].filter(Boolean))];
-  const preferred = exts.filter((e) => /aster|soundcloud/i.test(e.name));
-  const others = exts.filter((e) => !preferred.includes(e));
+  const brazilian = likelyBrazilian(track);
+  const rank = (e) => {
+    if (/aster|soundcloud/i.test(e.name)) return 0;
+    if (/jiosaavn/i.test(e.name)) return brazilian ? 3 : 2;
+    return 1; // Melzo/YouTube Music
+  };
+  const preferred = exts.filter((e) => rank(e) === 0);
+  const others = exts.filter((e) => rank(e) > 0).sort((a, b) => rank(a) - rank(b));
   // Ondas: Aster/SoundCloud primeiro (fontes que menos bloqueiam
-  // datacenter), depois todas, depois consultas alternativas.
+  // datacenter; para repertório nacional também são as que mais têm
+  // upload brasileiro completo), depois as demais, depois consultas
+  // alternativas. Excluídas/rejeitadas nunca voltam nesta faixa.
   const waves = [];
   if (preferred.length) waves.push({ exts: preferred, title: titles[0] });
   if (others.length) waves.push({ exts: others, title: titles[0] });
@@ -537,6 +591,9 @@ async function resolveAudio(track, exclude) {
     if (exts.length) waves.push({ exts, title });
   }
   const diagByExtension = new Map();
+  for (const name of excludedExtensions)
+    diagByExtension.set(name, { extension: name, ok: false,
+      error: 'excluída nesta tentativa (devolveu áudio curto no aparelho)', http: [] });
   for (const wave of waves) {
     const results = await Promise.all(wave.exts.map(async (ext) => {
       const r = await runExtension(ext.id, 'audio-source', {
@@ -551,28 +608,45 @@ async function resolveAudio(track, exclude) {
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
         return null;
       }
+      const candidate = candidateKeyFor(ext.name, url);
+      if (excludedCandidates.has(candidate)) {
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          error: 'candidato curto já rejeitado nesta faixa, pulado', http: [] });
+        return null;
+      }
       const short = await validateExtensionAudio(url, track);
       if (short) {
+        rejected.set(candidate, Date.now());
+        excludedCandidates.add(candidate);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false, error: short, http: [] });
         return null;
       }
       diagByExtension.set(ext.name, { extension: ext.name, ok: true, error: null, http: [] });
-      return { ok: true, url, extension: ext.name, mimeType: r.result.mimeType || null };
+      return { ok: true, url, extension: ext.name, candidate, mimeType: r.result.mimeType || null };
     }));
     const winner = results.find(Boolean);
     if (winner) return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
   }
-  if (!exts.length) diagByExtension.set('Extensões',
+  if (!exts.length && !excludedExtensions.size) diagByExtension.set('Extensões',
     { extension: 'Extensões', ok: false, error: 'nenhuma extensão ativa instalada', http: [] });
   // Reserva interna: SoundCloud público, áudio completo no player do
   // app, sem abrir site externo e sem prévia de 30s (rejeitada lá).
-  try {
-    const fallback = await resolveSoundCloud(Object.assign({}, track, { title: cleanTitle }));
-    diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
-    return Object.assign(fallback, { diagnostics: [...diagByExtension.values()] });
-  } catch (err) {
+  // Candidatos excluídos/rejeitados são pulados lá dentro também.
+  if (!excludedExtensions.has('SoundCloud (reserva interna)')) {
+    try {
+      const fallback = await resolveSoundCloud(
+        Object.assign({}, track, { title: cleanTitle }), [...excludedCandidates]);
+      diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
+      return Object.assign(fallback, { diagnostics: [...diagByExtension.values()] });
+    } catch (err) {
+      const reasons = Array.isArray(err.reasons) && err.reasons.length
+        ? ' — ' + err.reasons.slice(0, 3).join('; ') : '';
+      diagByExtension.set('SoundCloud (reserva interna)', { extension: 'SoundCloud (reserva interna)',
+        ok: false, error: String((err && err.message) || err) + reasons, http: [] });
+    }
+  } else {
     diagByExtension.set('SoundCloud (reserva interna)', { extension: 'SoundCloud (reserva interna)',
-      ok: false, error: String((err && err.message) || err), http: [] });
+      ok: false, error: 'excluída nesta tentativa (devolveu áudio curto no aparelho)', http: [] });
   }
   return { ok: false,
     error: 'Nenhuma fonte resolveu a música inteira agora. Motivos por fonte abaixo — nada de prévia foi tocado.',
@@ -736,7 +810,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/resolve' && req.method === 'POST') {
       const { track } = await readJson(req);
       if (!track || !track.title) return sendJson(res, 400, { error: 'track.title é obrigatório' });
-      const body2 = await Promise.resolve({}); return sendJson(res, 200, await resolveAudio(track, track.excludeExtension));
+      const body2 = await Promise.resolve({}); return sendJson(res, 200, await resolveAudio(track, track.exclusions || track.excludeExtension));
     }
     if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'Rota não encontrada' });
 

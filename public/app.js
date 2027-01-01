@@ -12,7 +12,8 @@ const fmt = (sec) => { if (!sec && sec !== 0) return ''; sec = Math.max(0, Math.
   return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
 const audio = $('audio');
 let queue = []; let queueIndex = -1; let shuffle = false; let repeat = false;
-let currentTrack = null; let currentExtension = null; let resolveAbort = null;
+let currentTrack = null; let currentExtension = null; let currentCandidate = null; let resolveAbort = null;
+let attemptState = null; // { trackId, extensions:Set, candidates:Set, diagnostics:[], tries }
 let sleepTimer = null; let trendingCache = null;
 let searchState = { q: '', data: null, filter: 'all', shown: 25 };
 let authState = { configured: false, missing: [], authenticated: false, profile: null };
@@ -339,9 +340,15 @@ function setPlayerState(html, isError) {
   const box = $('playerState');
   box.innerHTML = html ? '<div class="state-panel' + (isError ? ' error' : '') + '">' + html + '</div>' : '';
 }
-async function playAt(i, excludeExtension) {
+const MAX_RESOLVE_TRIES = 8;
+async function playAt(i, opts) {
   queueIndex = i;
   const t = queue[i]; if (!t) return;
+  const fresh = !opts || !opts.keepAttempt;
+  if (fresh || !attemptState || attemptState.trackId !== t.id)
+    attemptState = { trackId: t.id, extensions: new Set(), candidates: new Set(),
+      diagnostics: [], tries: 0 };
+  if (opts && opts.excludeExtension) attemptState.extensions.add(opts.excludeExtension);
   currentTrack = t;
   openPlayer();
   $('playerCover').src = t.cover || '';
@@ -359,8 +366,12 @@ async function playAt(i, excludeExtension) {
   paintGradient(t.cover);
   audio.pause(); audio.removeAttribute('src');
   const started = Date.now();
+  const note = attemptState.tries
+    ? 'A fonte anterior devolveu áudio curto e foi excluída — tentando outra fonte (' +
+      (attemptState.tries + 1) + ')… Sem prévia: ou toca inteira, ou mostra o erro.'
+    : 'Todas as fontes tentam; se uma devolver áudio curto, ela é excluída e outra é tentada sozinha. Sem prévia: ou toca inteira, ou mostra o erro.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
-    '<p class="muted"><span id="loadSecs">0</span>s · todas as extensões tentam ao mesmo tempo. Sem prévia: ou toca inteira, ou mostra o erro.</p>' +
+    '<p class="muted"><span id="loadSecs">0</span>s · ' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
   const tick = setInterval(() => { const el = $('loadSecs');
     if (el) el.textContent = Math.round((Date.now() - started) / 1000); }, 500);
@@ -373,28 +384,40 @@ async function playAt(i, excludeExtension) {
     $('retryLoad').addEventListener('click', () => playAt(queueIndex));
   });
   try {
-    let r = !excludeExtension && resolveCache.get(t.id);
+    attemptState.tries++;
+    const exclusions = { extensions: [...attemptState.extensions],
+      candidates: [...attemptState.candidates] };
+    let r = !exclusions.extensions.length && !exclusions.candidates.length &&
+      resolveCache.get(t.id);
     if (!r) {
-      const payload = Object.assign({}, t, excludeExtension ? { excludeExtension } : {});
+      const payload = Object.assign({}, t, { exclusions });
       r = await fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ track: payload }), signal: resolveAbort.signal }).then((x) => x.json());
-      if (r.ok) resolveCache.set(t.id, r);
     }
     clearInterval(tick);
     if (currentTrack !== t) return;
+    for (const d of r.diagnostics || []) {
+      const old = attemptState.diagnostics.findIndex((x) => x.extension === d.extension);
+      if (old >= 0) attemptState.diagnostics[old] = d; else attemptState.diagnostics.push(d);
+    }
     if (!r.ok) {
-      const diag = (r.diagnostics || []).map((d) => esc(d.extension) + ': ' + esc(d.error || 'ok')).join('<br>');
+      // Erro final só depois de esgotar as fontes, com diagnóstico.
+      const diag = attemptState.diagnostics.map((d) =>
+        esc(d.extension) + ': ' + esc(d.error || 'ok')).join('<br>');
       setPlayerState('<span class="state-title">Não consegui tocar esta música inteira agora</span>' +
         '<p class="muted">' + esc(r.error || '') + (diag ? '<br>' + diag : '') + '</p>' +
         '<div class="row-btns"><button id="retryLoad" class="primary">Tentar de novo</button>' +
         '<button id="otherExt">Tentar outra extensão</button>' +
         (queue.length > 1 ? '<button id="skipLoad">Pular para a próxima</button>' : '') + '</div>', true);
       $('retryLoad').addEventListener('click', () => playAt(queueIndex));
-      $('otherExt').addEventListener('click', () => playAt(queueIndex, currentExtension || '__todas__'));
+      $('otherExt').addEventListener('click', () =>
+        playAt(queueIndex, { excludeExtension: currentExtension || '__todas__' }));
       const skip = $('skipLoad'); if (skip) skip.addEventListener('click', next);
       return;
     }
     currentExtension = r.extension;
+    currentCandidate = r.candidate || null;
+    resolveCache.set(t.id, r);
     setPlayerState('');
     $('playerSource').textContent = 'Tocando inteira · ' + r.extension;
     audio.src = r.url;
@@ -415,6 +438,7 @@ async function playAt(i, excludeExtension) {
     $('retryLoad').addEventListener('click', () => playAt(queueIndex));
   }
 }
+
 function paintGradient(cover) {
   const root = document.documentElement;
   root.style.setProperty('--cover-rgb', '58,58,58');
@@ -464,12 +488,28 @@ audio.addEventListener('loadedmetadata', () => {
   const expected = Number(currentTrack && currentTrack.durationSeconds) || 0;
   const actual = Number(audio.duration) || 0;
   if (expected > 60 && actual > 0 && (actual < 60 || actual < expected * 0.8)) {
+    // Áudio curto no aparelho: exclui fonte+candidato e pede outra
+    // resolução sozinho, até achar completo ou esgotar as fontes.
     audio.pause(); audio.removeAttribute('src'); audio.load();
     resolveCache.delete(currentTrack.id);
     $('playerSource').textContent = '';
+    if (!attemptState || attemptState.trackId !== currentTrack.id)
+      attemptState = { trackId: currentTrack.id, extensions: new Set(),
+        candidates: new Set(), diagnostics: [], tries: 0 };
+    if (currentExtension) attemptState.extensions.add(currentExtension);
+    if (currentCandidate) attemptState.candidates.add(currentCandidate);
+    attemptState.diagnostics.push({ extension: currentExtension || 'Fonte',
+      error: 'devolveu só ' + Math.round(actual) + 's de uma faixa de ' +
+        Math.round(expected) + 's no aparelho — excluída, tentando outra' });
+    if (attemptState.tries < MAX_RESOLVE_TRIES) {
+      playAt(queueIndex, { keepAttempt: true });
+      return;
+    }
+    const diag = attemptState.diagnostics.map((d) =>
+      esc(d.extension) + ': ' + esc(d.error || 'ok')).join('<br>');
     setPlayerState('<span class="state-title">Não consegui tocar esta música inteira agora</span>' +
-      '<p class="muted">A fonte devolveu só ' + Math.round(actual) + 's de uma faixa de ' +
-      Math.round(expected) + 's — prévia disfarçada rejeitada, nada foi tocado.</p>' +
+      '<p class="muted">Todas as fontes tentadas devolveram áudio curto ou falharam — ' +
+      'prévia disfarçada rejeitada, nada foi tocado.' + (diag ? '<br>' + diag : '') + '</p>' +
       '<div class="row-btns"><button id="retryLoad" class="primary">Tentar de novo</button>' +
       (queue.length > 1 ? '<button id="skipLoad">Pular para a próxima</button>' : '') + '</div>', true);
     $('retryLoad').addEventListener('click', () => playAt(queueIndex));
@@ -1339,6 +1379,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.0.3', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.0.4', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

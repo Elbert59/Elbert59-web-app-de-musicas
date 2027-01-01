@@ -1,3 +1,19 @@
+## 3.0.4 — áudio curto exclui a fonte e tenta outra sozinho
+
+- **Fluxo completo no aparelho**: se uma fonte devolver áudio curto
+  (ex.: “Cedo Ou Tarde” com só 10s de 193s), o player não para mais
+  no erro — exclui aquela fonte/candidato e pede outra resolução
+  automaticamente, repetindo até achar um completo validado ou
+  esgotar as fontes. Erro final só depois de esgotar tudo, com
+  diagnóstico por fonte acumulado das tentativas.
+- **Servidor aceita lista de exclusões** (`exclusions: { extensions,
+  candidates }`) e mantém **cache de candidatos curtos rejeitados
+  por faixa**: candidato que já devolveu prévia disfarçada nunca é
+  repetido para a mesma música, nem na reserva SoundCloud.
+- **Repertório nacional priorizado**: faixas brasileiras (acentos,
+  palavras em português, artistas nacionais) tentam Aster/SoundCloud
+  primeiro, com consultas “completa/oficial”, e o JioSaavn por último.
+
 ## 3.0.3 — busca de áudio completo mais insistente
 
 - **Aster/SoundCloud primeiro**: a resolução agora tenta em ondas —
