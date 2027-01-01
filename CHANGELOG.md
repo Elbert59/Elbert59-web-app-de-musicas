@@ -1,3 +1,15 @@
+## 3.0.1 — sem áudio curto disfarçado e player opaco
+
+- **Reserva SoundCloud valida a duração real**: soma os `#EXTINF`
+  da playlist HLS (e confere o tamanho do arquivo progressive)
+  antes de aceitar; stream com menos de 80% da faixa — ou menos
+  de 60s para faixa longa, como os ~9s de “POP!” — é rejeitado,
+  tenta o próximo candidato e, sem candidato completo, mostra
+  erro claro sem tocar nada. Trava igual no player do aparelho
+  (`loadedmetadata`) para qualquer fonte.
+- **Player expandido opaco**: gradiente da capa para preto sem
+  transparência no meio; a busca atrás não vaza mais.
+
 ## 3.0.0 — player redesenhado no estilo Spotify atual
 
 - **Fundo**: gradiente da cor dominante da capa escurecendo para

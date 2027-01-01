@@ -1,5 +1,5 @@
 // Cache básico da interface para abrir offline.
-const CACHE = 'musicas-shell-v3.0.0';
+const CACHE = 'musicas-shell-v3.0.1';
 const SHELL = ['/', '/index.html', '/styles.css', '/profile-sync.js', '/app.js'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

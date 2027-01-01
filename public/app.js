@@ -456,6 +456,23 @@ $('miniplayer').addEventListener('click', (e) => {
 function togglePlay() { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); }
 $('playBtn').addEventListener('click', togglePlay);
 $('miniPlay').addEventListener('click', togglePlay);
+
+audio.addEventListener('loadedmetadata', () => {
+  const expected = Number(currentTrack && currentTrack.durationSeconds) || 0;
+  const actual = Number(audio.duration) || 0;
+  if (expected > 60 && actual > 0 && (actual < 60 || actual < expected * 0.8)) {
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    resolveCache.delete(currentTrack.id);
+    $('playerSource').textContent = '';
+    setPlayerState('<span class="state-title">Não consegui tocar esta música inteira agora</span>' +
+      '<p class="muted">A fonte devolveu só ' + Math.round(actual) + 's de uma faixa de ' +
+      Math.round(expected) + 's — prévia disfarçada rejeitada, nada foi tocado.</p>' +
+      '<div class="row-btns"><button id="retryLoad" class="primary">Tentar de novo</button>' +
+      (queue.length > 1 ? '<button id="skipLoad">Pular para a próxima</button>' : '') + '</div>', true);
+    $('retryLoad').addEventListener('click', () => playAt(queueIndex));
+    const skip = $('skipLoad'); if (skip) skip.addEventListener('click', next);
+  }
+});
 audio.addEventListener('play', setPlayIcons);
 audio.addEventListener('pause', setPlayIcons);
 audio.addEventListener('ended', () => {
