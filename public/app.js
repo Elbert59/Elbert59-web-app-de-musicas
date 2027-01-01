@@ -746,6 +746,7 @@ function renderLibrary() {
   const counts = { playlist: 0, artist: 0, album: 0, track: 0 };
   items.forEach((x) => { if (counts[x.kind] != null) counts[x.kind]++; });
   const card = $('profileCard');
+  renderYouTubeAccount();
   const loginConfirmedAt = store.get('spotifyLoginConfirmedAt', null);
   if (!profile && loginConfirmedAt) {
     card.innerHTML = '<div class="profile-card"><div class="avatar">✓</div><div>' +
@@ -1243,6 +1244,128 @@ function handleSpotifyLoginReturn() {
   setLoginWaiting('Verificando seu login…', true);
   spotifyLoginCheckTimer = setTimeout(completeSpotifyLogin, 700);
 }
+// ---------- login YouTube/Google: página oficial, mesma guia ----------
+// Igual ao fluxo do Spotify: o app só marca o início neste aparelho e,
+// quando a pessoa volta, registra a conta como adicionada localmente.
+// Nenhuma senha é pedida aqui e nenhum cookie/sessão é capturado ou
+// enviado ao servidor — o login continua pertencendo ao navegador.
+let youtubeLoginStartedAt = 0;
+let youtubeLoginWaiting = false;
+let youtubeLoginLeftApp = false;
+let youtubeLoginChecking = false;
+let youtubeLoginCheckTimer = null;
+
+function setYouTubeLoginWaiting(message, checking) {
+  const waiting = $('youtubeLoginWaiting');
+  if (!waiting) return;
+  waiting.hidden = !message;
+  waiting.innerHTML = message
+    ? (checking ? '<span class="spinner" aria-hidden="true"></span>' : '') + esc(message)
+    : '';
+}
+function resetYouTubeLoginWait(hideManual) {
+  store.set('youtubeLoginPendingAt', null);
+  youtubeLoginStartedAt = 0;
+  youtubeLoginWaiting = false;
+  youtubeLoginLeftApp = false;
+  youtubeLoginChecking = false;
+  if (youtubeLoginCheckTimer) clearTimeout(youtubeLoginCheckTimer);
+  youtubeLoginCheckTimer = null;
+  setYouTubeLoginWaiting('');
+  if (hideManual && $('youtubeConfirmedLoginBtn')) $('youtubeConfirmedLoginBtn').hidden = true;
+}
+function renderYouTubeAccount() {
+  const state = $('youtubeAccountState');
+  if (!state) return;
+  const addedAt = store.get('youtubeAccountAddedAt', null);
+  const undo = $('youtubeUndoBtn');
+  const loginBtn = $('youtubeLibraryLoginBtn');
+  if (undo) undo.hidden = !addedAt;
+  if (loginBtn) loginBtn.textContent = addedAt ? 'Entrar novamente no YouTube' : 'Entrar no YouTube';
+  state.innerHTML = addedAt
+    ? '<div class="youtube-account-state"><div class="avatar">▶</div><div>' +
+      '<div class="title">Conta adicionada neste aparelho ✓</div>' +
+      '<div class="muted">Você voltou do login oficial em ' +
+      esc(new Date(addedAt).toLocaleString('pt-BR')) +
+      '. A sessão continua só no seu navegador; ela não foi transferida ao servidor. “Desfazer” apaga apenas esta marca local e não sai da sua conta do Google.</div></div></div>'
+    : '<div class="youtube-account-state"><div class="avatar">▶</div><div>' +
+      '<div class="title">Nenhuma conta adicionada</div>' +
+      '<div class="muted">Toque em “Entrar no YouTube” para abrir o login oficial do Google nesta mesma guia e voltar para cá.</div></div></div>';
+}
+function showYouTubeLogin() {
+  const screen = $('youtubeLoginScreen');
+  if (screen) screen.hidden = false;
+  window.scrollTo(0, 0);
+}
+function hideYouTubeLogin() {
+  const screen = $('youtubeLoginScreen');
+  if (screen) screen.hidden = true;
+}
+function completeYouTubeLogin() {
+  resetYouTubeLoginWait(true);
+  const err = $('youtubeLoginError');
+  if (err) err.hidden = true;
+  store.set('youtubeAccountAddedAt', new Date().toISOString());
+  store.set('guest', false);
+  hideYouTubeLogin();
+  hideLogin();
+  show('library');
+  renderYouTubeAccount(); renderAuthActions(); renderLibrary();
+}
+function armYouTubeLoginWait() {
+  if (youtubeLoginCheckTimer) clearTimeout(youtubeLoginCheckTimer);
+  youtubeLoginStartedAt = Date.now();
+  // Mesma guia: ao sair para o Google/YouTube e voltar, esta marca
+  // permite reconhecer o retorno sem capturar cookie nem sessão.
+  store.set('youtubeLoginPendingAt', youtubeLoginStartedAt);
+  youtubeLoginWaiting = true;
+  youtubeLoginLeftApp = false;
+  youtubeLoginChecking = false;
+  youtubeLoginCheckTimer = null;
+  const err = $('youtubeLoginError');
+  if (err) err.hidden = true;
+  setYouTubeLoginWaiting('Aguardando você voltar do YouTube…');
+}
+function handleYouTubeLoginReturn(restored) {
+  if (youtubeLoginChecking) return;
+  const pendingAt = store.get('youtubeLoginPendingAt', null);
+  if (!youtubeLoginWaiting && pendingAt) {
+    // Voltou na mesma guia (botão voltar) ou a página recarregou no retorno.
+    youtubeLoginWaiting = true;
+    youtubeLoginLeftApp = true;
+    youtubeLoginStartedAt = Number(pendingAt) || Date.now();
+    showYouTubeLogin();
+  }
+  const screen = $('youtubeLoginScreen');
+  if (!youtubeLoginWaiting || !screen || screen.hidden) return;
+  if (!youtubeLoginLeftApp && !restored) return;
+
+  const elapsed = Date.now() - youtubeLoginStartedAt;
+  if (elapsed < 3000) {
+    resetYouTubeLoginWait(false);
+    const err = $('youtubeLoginError');
+    if (err) {
+      err.textContent = 'Parece que você voltou muito rápido e talvez ainda não tenha entrado. ' +
+        'Toque em “Entrar no YouTube” para tentar de novo; quando voltar, a conta é marcada automaticamente neste aparelho.';
+      err.hidden = false;
+    }
+    if ($('youtubeConfirmedLoginBtn')) $('youtubeConfirmedLoginBtn').hidden = false;
+    return;
+  }
+
+  youtubeLoginWaiting = false;
+  youtubeLoginChecking = true;
+  const err = $('youtubeLoginError');
+  if (err) err.hidden = true;
+  setYouTubeLoginWaiting('Confirmando seu retorno…', true);
+  youtubeLoginCheckTimer = setTimeout(completeYouTubeLogin, 700);
+}
+function undoYouTubeAccount() {
+  resetYouTubeLoginWait(true);
+  store.set('youtubeAccountAddedAt', null);
+  renderYouTubeAccount();
+}
+
 function syncLocalAccount() {
   const p = store.get('profile', null);
   if (!p) return;
@@ -1325,6 +1448,17 @@ function showLogin(force) {
 }
 function hideLogin() { $('loginScreen').hidden = true; }
 $('spotifyLoginBtn').addEventListener('click', armSpotifyLoginWait);
+if ($('youtubeLoginOpenBtn')) $('youtubeLoginOpenBtn').addEventListener('click', showYouTubeLogin);
+if ($('youtubeLibraryLoginBtn')) $('youtubeLibraryLoginBtn').addEventListener('click', showYouTubeLogin);
+if ($('youtubeLoginBtn')) $('youtubeLoginBtn').addEventListener('click', armYouTubeLoginWait);
+if ($('youtubeConfirmedLoginBtn')) $('youtubeConfirmedLoginBtn').addEventListener('click', completeYouTubeLogin);
+if ($('youtubeUndoBtn')) $('youtubeUndoBtn').addEventListener('click', undoYouTubeAccount);
+if ($('youtubeLoginBackBtn')) $('youtubeLoginBackBtn').addEventListener('click', () => {
+  resetYouTubeLoginWait(true);
+  const err = $('youtubeLoginError');
+  if (err) err.hidden = true;
+  hideYouTubeLogin();
+});
 $('localAccountForm').addEventListener('submit', addLocalAccount);
 $('confirmedLoginBtn').addEventListener('click', completeSpotifyLogin);
 $('guestBtn').addEventListener('click', () => {
@@ -1335,14 +1469,23 @@ $('guestBtn').addEventListener('click', () => {
 });
 window.addEventListener('blur', () => {
   if (spotifyLoginWaiting) spotifyLoginLeftApp = true;
+  if (youtubeLoginWaiting) youtubeLoginLeftApp = true;
 });
-window.addEventListener('focus', handleSpotifyLoginReturn);
-window.addEventListener('pageshow', handleSpotifyLoginReturn);
+window.addEventListener('focus', () => {
+  handleSpotifyLoginReturn();
+  handleYouTubeLoginReturn();
+});
+window.addEventListener('pageshow', () => {
+  handleSpotifyLoginReturn();
+  handleYouTubeLoginReturn();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     if (spotifyLoginWaiting) spotifyLoginLeftApp = true;
+    if (youtubeLoginWaiting) youtubeLoginLeftApp = true;
   } else if (document.visibilityState === 'visible') {
     handleSpotifyLoginReturn();
+    handleYouTubeLoginReturn();
   }
 });
 let officialSyncInFlight = false;
@@ -1422,8 +1565,9 @@ async function initAuth() {
     $('accountName').value = savedProfile.displayName || '';
     $('accountEmail').value = savedProfile.email || '';
   }
-  renderAuthActions(); renderLibrary(); renderProfileBox(); renderSyncWays();
+  renderAuthActions(); renderLibrary(); renderProfileBox(); renderSyncWays(); renderYouTubeAccount();
   if (!authState.authenticated && store.get('spotifyLoginPendingAt', null)) handleSpotifyLoginReturn();
+  if (store.get('youtubeLoginPendingAt', null)) handleYouTubeLoginReturn(true);
 }
 
 // ---------- início ----------
@@ -1436,6 +1580,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.6.2', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.7.0', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

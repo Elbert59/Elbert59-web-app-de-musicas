@@ -184,9 +184,20 @@ h1{font-size:2rem;margin:.5rem 0 1rem}h2{margin:1.6rem 0 .7rem;font-size:1.35rem
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 :focus-visible{outline:2px solid var(--green);outline-offset:2px}
 
-/* tela de entrada / login Spotify */
-#loginScreen{position:fixed;inset:0;z-index:60;background:radial-gradient(120% 90% at 50% 0%,#173d24 0%,#000 58%);display:grid;place-items:center;padding:1.2rem;overflow-y:auto}
-#loginScreen[hidden]{display:none}
+/* telas de entrada / login Spotify e YouTube */
+#loginScreen,#youtubeLoginScreen{position:fixed;inset:0;z-index:60;background:radial-gradient(120% 90% at 50% 0%,#173d24 0%,#000 58%);display:grid;place-items:center;padding:1.2rem;overflow-y:auto}
+#youtubeLoginScreen{z-index:61;background:radial-gradient(120% 90% at 50% 0%,#4a1111 0%,#000 58%)}
+#loginScreen[hidden],#youtubeLoginScreen[hidden]{display:none}
+.youtube-logo{background:#ff0033;color:#fff}
+.youtube-official-btn{margin-top:.7rem;background:transparent;color:#fff;border:1px solid #727272;cursor:pointer}
+.youtube-official-btn:hover{background:#2a1111;border-color:#ff0033}
+.youtube-login-btn{background:#ff0033;color:#fff;border:0;cursor:pointer}
+.youtube-login-btn:hover{background:#ff3355}
+.youtube-account-panel{margin-top:1rem}
+.youtube-account-actions{margin:.8rem 0 0}
+.youtube-account-state{display:flex;gap:.8rem;align-items:center}
+.youtube-account-state .avatar{background:#ff0033;color:#fff;width:48px;height:48px;font-size:1.25rem}
+.youtube-account-state .title{font-weight:800}
 .login-card{width:100%;max-width:430px;text-align:center;background:rgba(18,18,18,.88);border-radius:22px;padding:2.4rem 2rem;box-shadow:0 28px 70px rgba(0,0,0,.65)}
 .login-logo{width:74px;height:74px;margin:0 auto 1rem;border-radius:50%;background:var(--green);display:grid;place-items:center;font-size:2.3rem;color:#000}
 .login-logo .logo-dot{color:#000}

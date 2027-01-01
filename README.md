@@ -55,6 +55,16 @@ A senha do Spotify nunca é pedida dentro do app, por segurança — ela
 só é digitada na página oficial do Spotify. Tem também **Continuar
 sem conta**.
 
+Também há **Entrar no YouTube** na tela de entrada e na Biblioteca.
+Ele abre, na mesma guia, o login oficial do Google
+(`accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com/`).
+Ao voltar, o app marca a conta como adicionada neste aparelho e a
+Biblioteca mostra esse estado, com **Desfazer** para remover só a
+marca local. A senha do Google nunca é pedida no app e nenhum cookie
+é capturado. Importante: esse login fica no navegador e não transfere
+a sessão para o servidor; sozinho, ele não garante que o YouTube
+libere o áudio para a hospedagem.
+
 ## Sincronização: oficial + link público + reserva
 
 Na Biblioteca, a seção **Sincronização** mostra os três caminhos e o

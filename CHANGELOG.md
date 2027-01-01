@@ -1,3 +1,22 @@
+## 3.7.0 — login oficial do YouTube/Google
+
+- **Tela “Entrar no YouTube”**, acessível pela tela de entrada e pela
+  Biblioteca, no mesmo padrão do fluxo do Spotify: o botão abre
+  `accounts.google.com/ServiceLogin` com `service=youtube` e
+  `continue` para `https://www.youtube.com/`, sempre na **mesma guia**.
+- Ao voltar para o app, o retorno é detectado
+  (`visibilitychange`/`focus`/`pageshow`, inclusive recarregando a
+  página) e a conta fica marcada como adicionada **neste aparelho**;
+  retorno rápido demais mostra aviso e o botão manual “Já entrei na
+  minha conta”.
+- A Biblioteca mostra o estado da conta do YouTube, com **Desfazer**
+  para apagar só a marca local (não sai da conta do Google).
+- **Sem senha no app e sem capturar cookies**: a senha só é digitada
+  na página oficial do Google. O login fica no navegador e **não
+  transfere a sessão para o servidor**, portanto, sozinho, não
+  garante que o YouTube libere o áudio para a hospedagem.
+- Cache da interface `musicas-shell-v3.7.0`.
+
 ## 3.6.2 — cinco fontes garantidas e clientes alternativos do YouTube
 
 No Render, o YouTube normal recusou com `LOGIN_REQUIRED` ("confirme
