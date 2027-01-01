@@ -313,3 +313,12 @@ h2{font-size:1.22rem;letter-spacing:-.025em;font-weight:720;margin:2rem 0 .85rem
   .controls{gap:.5rem;justify-content:space-around}
   .controls .play-big{width:68px;height:68px}
 }
+
+
+/* Loja de extensões: ações claras de instalar e desinstalar */
+.extension-actions{display:flex;flex-wrap:wrap;gap:.65rem;margin-top:1.1rem}
+.extension-actions button{min-height:44px;padding:.65rem 1.1rem;border-radius:999px;font-weight:650}
+.extension-actions .remove-extension{background:#252d28;color:#f3f5f3;border:1px solid rgba(255,255,255,.13)}
+.extension-actions .remove-extension:hover{background:#3a2527;border-color:rgba(255,110,120,.45);color:#ffb9bd}
+.extension-actions button:disabled{opacity:.55;cursor:wait}
+.extension-state{margin-top:.65rem}
