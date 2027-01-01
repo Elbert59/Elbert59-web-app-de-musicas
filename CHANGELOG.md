@@ -1,3 +1,23 @@
+## 3.3.0 — análise completa de conexão
+
+Diagnóstico de ponta a ponta (executor, API JioSaavn, casamento,
+cache, orçamento): a conexão está saudável — a busca responde
+HTTP 200 em ~1s — e o limite real é de catálogo: o JioSaavn é
+forte em repertório indiano e fraco em brasileiro/ocidental, então
+músicas como Cedo Ou Tarde não existem lá e o casamento rigoroso
+rejeita corretamente os candidatos errados.
+
+- Executor: prazo de conexão separado (6s), compressão, uma nova
+  tentativa só em falha transitória de rede e um único User-Agent
+  (o da extensão quando ela define).
+- Busca com variantes de artista (principal sozinho, sem feat./&)
+  além das variantes de título, até 3 tentativas dentro do orçamento.
+- Diagnóstico honesto: distingue "busca respondeu, catálogo não tem
+  esta gravação" de bloqueio, limite e tempo esgotado.
+- Cache de falha de 90s para 30s: tentar de novo volta a buscar logo.
+- Fonte única Melzo — JioSaavn mantida, sem SoundCloud, sem prévia.
+- Cache da interface atualizado para `musicas-shell-v3.3.0`.
+
 ## 3.2.1 — reserva interna removida: só Melzo — JioSaavn
 
 A pedido do dono, depois de uma música abrir pela reserva com só

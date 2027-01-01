@@ -40,7 +40,7 @@ const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
 const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 40000);
 const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 18000);
 const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
-// Acerto 10min / falha 90s, tamanho limitado (lib/resolve-cache.js).
+// Acerto 10min / falha 30s, tamanho limitado (lib/resolve-cache.js).
 const resolveCache = new ResolveCache({
   maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
 });
@@ -609,9 +609,10 @@ function describeExtensionFailure(r, extensionName) {
   if (/tempo esgotado|timeout/i.test(text)) return 'não respondeu a tempo';
   if (blocked) return 'o serviço recusou o pedido do servidor (provável bloqueio de IP da hospedagem)';
   if (/no jiosaavn song matched|não encontrou|not.?found|no match/i.test(text) || trace)
-    return 'não encontrou esta música completa';
+    return 'a busca respondeu, mas o catálogo do JioSaavn não tem esta gravação ' +
+      '(ele é forte em repertório indiano e fraco em brasileiro/ocidental)';
   if (text) return text.slice(0, 140);
-  return 'não encontrou esta música completa';
+  return 'o catálogo do JioSaavn não tem esta gravação';
 }
 
 // Metadados do candidato que a fonte informou (quando informa):
@@ -652,7 +653,7 @@ async function validateExtensionAudio(url, track) {
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.2.1' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.3.0' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -707,7 +708,7 @@ async function resolveAudio(track, exclude) {
     }
   } else if (typeof exclude === 'string' && exclude) hasExclusions = true;
   // Cache de resolução: acerto recente (10min) toca sem gastar rede;
-  // falha recente (90s) responde na hora em vez de martelar as fontes.
+  // falha recente (30s) responde na hora em vez de martelar a fonte.
   // Com exclusões (candidato curto pulado) o cache nunca entra.
   const cacheKey = trackKey(track) + '|' + prefs.qualityKbps + '|' +
     (prefs.strict ? 'rigoroso' : 'solto');
@@ -718,7 +719,7 @@ async function resolveAudio(track, exclude) {
       return Object.assign({}, cached.value, { cached: true, prefs });
     if (cached && cached.kind === 'miss')
       return Object.assign({}, cached.value, { cached: true, prefs,
-        error: cached.value.error + ' (falha recente, guardada por 90s; tente de novo já já)' });
+        error: cached.value.error + ' (falha recente, guardada por 30s; tente de novo já já)' });
   }
   // Fonte única de verdade: só a Melzo — JioSaavn entra na resolução
   // de áudio, mesmo que outra extensão seja instalada manualmente
@@ -730,9 +731,15 @@ async function resolveAudio(track, exclude) {
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
   const titles = [...new Set([cleanTitle, plainTitle].filter(Boolean))].slice(0, 2);
+  // Variantes de artista: principal sozinho (sem feat./& outro) ajuda
+  // quando o catálogo credita só um nome.
+  const mainArtist = String(track.artist || '').split(/\s*(?:&|,|feat\.?|ft\.?|com)\s*/i)[0].trim();
+  const artistVariants = [...new Set([track.artist, mainArtist].filter(Boolean))];
   // Plano de busca: ISRC primeiro, idioma da faixa e inglês de reserva.
   const searchPlan = buildSearchPlan(Object.assign({}, track, { title: cleanTitle }));
-  const waves = exts.length ? titles.map((title) => ({ exts, title })) : [];
+  const waves = exts.length
+    ? titles.flatMap((title) => artistVariants.map((artist) => ({ exts, title, artist }))).slice(0, 3)
+    : [];
   const diagByExtension = new Map();
   const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
   let waveIndex = 0;
@@ -753,7 +760,7 @@ async function resolveAudio(track, exclude) {
         return null;
       }
       const r = await runExtension(ext.id, 'audio-source', {
-        id: track.id, title: wave.title, artist: track.artist,
+        id: track.id, title: wave.title, artist: wave.artist || track.artist,
         artists: track.artists && track.artists.length ? track.artists : [track.artist],
         album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
         cover: track.cover, isrc: searchPlan.isrc || undefined,
