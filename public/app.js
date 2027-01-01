@@ -14,8 +14,6 @@ const audio = $('audio');
 let queue = []; let queueIndex = -1; let shuffle = false; let repeat = false;
 let currentTrack = null; let currentExtension = null; let resolveAbort = null;
 let sleepTimer = null; let trendingCache = null;
-let isSeeking = false;
-let lastVolume = store.get('playerVolume', 0.8);
 let searchState = { q: '', data: null, filter: 'all', shown: 25 };
 let authState = { configured: false, missing: [], authenticated: false, profile: null };
 let libFilter = 'playlists';
@@ -186,20 +184,13 @@ async function renderSearchEmpty() {
   });
 }
 let suggestTimer;
-let suggestRequestId = 0;
-let searchController = null;
-let searchRequestId = 0;
 $('searchInput').addEventListener('input', (e) => {
   clearTimeout(suggestTimer);
-  const requestId = ++suggestRequestId;
   const q = e.target.value.trim();
   if (q.length < 2) { $('suggestions').hidden = true; return; }
   suggestTimer = setTimeout(async () => {
-    try {
-      const response = await fetch('/api/suggest?q=' + encodeURIComponent(q));
-      const r = await response.json();
-      if (requestId !== suggestRequestId || $('searchInput').value.trim() !== q) return;
-      const box = $('suggestions'); box.innerHTML = '';
+    const r = await fetch('/api/suggest?q=' + encodeURIComponent(q)).then((x) => x.json()).catch(() => ({}));
+    const box = $('suggestions'); box.innerHTML = '';
     if (r.correction) {
       const p = document.createElement('p'); p.className = 'correction';
       p.innerHTML = 'Você quis dizer <b>' + esc(r.correction) + '</b>?';
@@ -211,11 +202,8 @@ $('searchInput').addEventListener('input', (e) => {
       if (item.kind === 'track') box.appendChild(trackRow(item, tracks, tracks.indexOf(item)));
       else box.appendChild(entityRow(item));
     });
-      box.hidden = !box.children.length;
-    } catch {
-      if (requestId === suggestRequestId) $('suggestions').hidden = true;
-    }
-  }, 320);
+    box.hidden = !box.children.length;
+  }, 280);
 });
 $('searchBtn').addEventListener('click', doSearch);
 $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
@@ -229,34 +217,19 @@ $('voiceBtn').addEventListener('click', () => {
 async function doSearch() {
   const q = $('searchInput').value.trim();
   if (!q) return;
-  if (searchController) searchController.abort();
-  searchController = new AbortController();
-  const requestId = ++searchRequestId;
   $('suggestions').hidden = true;
   $('searchEmpty').hidden = true; $('searchResults').hidden = false;
   $('searchStatus').textContent = 'Buscando…';
-  $('searchStatus').classList.add('loading-status');
-  $('results').innerHTML = '<div class="search-loading" role="status"><span class="spinner"></span><span>Encontrando músicas, artistas e álbuns…</span></div>';
-  $('topResult').innerHTML = ''; $('correction').innerHTML = '';
+  $('results').innerHTML = ''; $('topResult').innerHTML = ''; $('correction').innerHTML = '';
   const searches = [q, ...store.get('searches', []).filter((x) => x !== q)].slice(0, 12);
   store.set('searches', searches);
   try {
-    const response = await fetch('/api/search?q=' + encodeURIComponent(q), { signal: searchController.signal });
-    if (!response.ok) throw new Error('O servidor respondeu com erro (' + response.status + ').');
-    const data = await response.json();
-    if (requestId !== searchRequestId) return;
-    $('searchStatus').classList.remove('loading-status');
+    const data = await fetch('/api/search?q=' + encodeURIComponent(q)).then((x) => x.json());
     searchState = { q, data, filter: 'all', shown: 25 };
     document.querySelectorAll('#filterRow .chip').forEach((c) => c.classList.toggle('active', c.dataset.filter === 'all'));
     renderResults();
     if (!dataSaver()) preResolve((data.tracks || []).slice(0, 3));
-  } catch (err) {
-    if (err.name === 'AbortError' || requestId !== searchRequestId) return;
-    $('searchStatus').classList.remove('loading-status');
-    $('results').innerHTML = '<div class="search-message error-message"><strong>Não foi possível concluir a busca.</strong><p>' + esc(err.message) + '</p><button id="retrySearch" class="primary">Tentar novamente</button></div>';
-    $('retrySearch').addEventListener('click', doSearch);
-    $('searchStatus').textContent = 'Confira sua conexão e tente novamente.';
-  }
+  } catch (err) { $('searchStatus').textContent = 'Erro na busca: ' + err.message; }
 }
 document.querySelectorAll('#filterRow .chip').forEach((c) => c.addEventListener('click', () => {
   searchState.filter = c.dataset.filter; searchState.shown = 25;
@@ -429,19 +402,8 @@ async function playAt(i, excludeExtension) {
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist,
         album: t.album || '', artwork: t.cover ? [{ src: t.cover }] : [] });
-      const mediaActions = {
-        nexttrack: next,
-        previoustrack: prev,
-        play: () => audio.play().catch(() => {}),
-        pause: () => audio.pause(),
-        seekbackward: (details) => { audio.currentTime = Math.max(0, audio.currentTime - (details.seekOffset || 10)); },
-        seekforward: (details) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (details.seekOffset || 10)); },
-        seekto: (details) => { if (Number.isFinite(details.seekTime)) audio.currentTime = details.seekTime; },
-      };
-      for (const [action, handler] of Object.entries(mediaActions)) {
-        try { navigator.mediaSession.setActionHandler(action, handler); } catch { /* ação não suportada neste navegador */ }
-      }
-      updateMediaPosition();
+      navigator.mediaSession.setActionHandler('nexttrack', next);
+      navigator.mediaSession.setActionHandler('previoustrack', prev);
     }
   } catch (err) {
     clearInterval(tick);
@@ -476,79 +438,27 @@ $('miniplayer').addEventListener('click', (e) => {
   if (e.target.closest('button')) return;
   openPlayer();
 });
-function updatePlayButtons() {
-  const playing = !audio.paused && !audio.ended;
-  $('playBtn').textContent = playing ? '⏸' : '▶';
-  $('miniPlay').textContent = playing ? '⏸' : '▶';
-  $('playBtn').setAttribute('aria-label', playing ? 'Pausar' : 'Tocar');
-  $('miniPlay').setAttribute('aria-label', playing ? 'Pausar' : 'Tocar');
-}
-function togglePlay() {
-  if (!audio.src) return;
-  if (audio.paused) audio.play().catch((err) => setPlayerState('<span class="state-title">Não foi possível iniciar a reprodução</span><p class="muted">' + esc(err.message || 'Toque novamente para tentar.') + '</p>', true));
-  else audio.pause();
-}
+function togglePlay() { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); }
 $('playBtn').addEventListener('click', togglePlay);
 $('miniPlay').addEventListener('click', togglePlay);
-audio.addEventListener('play', updatePlayButtons);
-audio.addEventListener('pause', updatePlayButtons);
+audio.addEventListener('play', () => { $('playBtn').textContent = '⏸'; $('miniPlay').textContent = '⏸'; });
+audio.addEventListener('pause', () => { $('playBtn').textContent = '▶'; $('miniPlay').textContent = '▶'; });
 audio.addEventListener('ended', () => {
-  updatePlayButtons();
-  if (repeat) { audio.currentTime = 0; audio.play().catch(() => {}); } else next();
+  if (repeat) { audio.currentTime = 0; audio.play(); } else next();
 });
-audio.addEventListener('waiting', () => { if (currentTrack) $('playerSource').textContent = 'Carregando áudio…'; });
-audio.addEventListener('playing', () => { if (currentExtension) $('playerSource').textContent = 'Tocando inteira · ' + currentExtension; });
-audio.addEventListener('error', () => {
-  if (!currentTrack || !audio.src) return;
-  const code = audio.error && audio.error.code;
-  const messages = { 2: 'Falha de rede ao receber o áudio.', 3: 'O arquivo de áudio não pôde ser decodificado.', 4: 'Este formato ou endereço de áudio não é compatível.' };
-  setPlayerState('<span class="state-title">A reprodução foi interrompida</span><p class="muted">' +
-    esc(messages[code] || 'A fonte de áudio ficou indisponível.') + '</p><div class="row-btns"><button id="retryLoad" class="primary">Tentar novamente</button></div>', true);
-  $('retryLoad').addEventListener('click', () => playAt(queueIndex));
-});
-function updateProgress() {
-  const dur = Number.isFinite(audio.duration) ? audio.duration : (currentTrack && currentTrack.durationSeconds) || 0;
-  if (dur && !isSeeking) $('progress').value = Math.round((audio.currentTime / dur) * 1000);
-  $('miniProgressFill').style.width = dur ? Math.min(100, audio.currentTime / dur * 100) + '%' : '0%';
+audio.addEventListener('timeupdate', () => {
+  const dur = audio.duration || (currentTrack && currentTrack.durationSeconds) || 0;
+  if (dur) {
+    $('progress').value = Math.round((audio.currentTime / dur) * 1000);
+    $('miniProgressFill').style.width = (audio.currentTime / dur * 100) + '%';
+  }
   $('timeNow').textContent = fmt(audio.currentTime);
   $('timeLeft').textContent = '-' + fmt(Math.max(0, dur - audio.currentTime));
   syncLyrics();
-  updateMediaPosition();
-}
-function updateMediaPosition() {
-  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  try { navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate, position: Math.min(audio.currentTime, audio.duration) }); } catch { /* navegador sem suporte completo */ }
-}
-audio.addEventListener('timeupdate', updateProgress);
-audio.addEventListener('durationchange', updateProgress);
-audio.addEventListener('loadedmetadata', updateProgress);
+});
 $('progress').addEventListener('input', (e) => {
-  isSeeking = true;
-  const dur = Number.isFinite(audio.duration) ? audio.duration : (currentTrack && currentTrack.durationSeconds) || 0;
-  if (dur) {
-    const target = (Number(e.target.value) / 1000) * dur;
-    $('timeNow').textContent = fmt(target);
-    $('timeLeft').textContent = '-' + fmt(Math.max(0, dur - target));
-  }
+  if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration;
 });
-$('progress').addEventListener('change', (e) => {
-  const dur = Number.isFinite(audio.duration) ? audio.duration : (currentTrack && currentTrack.durationSeconds) || 0;
-  if (dur) audio.currentTime = (Number(e.target.value) / 1000) * dur;
-  isSeeking = false; updateProgress();
-});
-function setVolume(value, persist = true) {
-  const numeric = Number(value);
-  const volume = Number.isFinite(numeric) ? Math.max(0, Math.min(1, numeric)) : 0.8;
-  audio.volume = volume; audio.muted = volume === 0;
-  $('volume').value = String(volume); $('volumeValue').textContent = Math.round(volume * 100) + '%';
-  $('muteBtn').textContent = audio.muted ? '🔇' : volume < .5 ? '🔉' : '🔊';
-  $('muteBtn').setAttribute('aria-label', audio.muted ? 'Ativar som' : 'Silenciar');
-  if (volume > 0) lastVolume = volume;
-  if (persist) store.set('playerVolume', volume);
-}
-$('volume').addEventListener('input', (e) => setVolume(e.target.value));
-$('muteBtn').addEventListener('click', () => setVolume(audio.muted || audio.volume === 0 ? (lastVolume || .8) : 0));
-setVolume(lastVolume, false);
 function next() {
   if (!queue.length) return;
   playAt(shuffle ? Math.floor(Math.random() * queue.length) : (queueIndex + 1) % queue.length);
@@ -702,14 +612,9 @@ function renderLibrary() {
       (profile.photoUrl ? '<img alt="" src="' + esc(profile.photoUrl) + '">'
         : '<div class="avatar">' + esc((profile.displayName || '?').slice(0, 1).toUpperCase()) + '</div>') +
       '<div><div class="title">' + esc(profile.displayName) + '</div>' +
-       '<div class="muted">' + (profile.email ? esc(profile.email) + '<br>' : '') +
-      (profile.plan ? 'Spotify ' + esc(profile.plan) + ' · ' : '') +
-      (profile.country ? esc(profile.country) + ' · ' : '') +
-      (profile.followers != null ? Number(profile.followers).toLocaleString('pt-BR') + ' seguidores · ' : '') +
+       '<div class="muted">' + (profile.email ? esc(profile.email) + '<br>' : '') + (profile.plan ? 'Spotify ' + esc(profile.plan) + ' · ' : '') +
       counts.playlist + ' playlists · ' + counts.artist + ' artistas · ' +
       counts.album + ' álbuns · ' + counts.track + ' curtidas' +
-      (profile.profileUrl && /^https:\/\/open\.spotify\.com\//.test(profile.profileUrl)
-        ? '<br><a href="' + esc(profile.profileUrl) + '" target="_blank" rel="noopener noreferrer">Abrir perfil no Spotify ↗</a>' : '') +
       (profile.importedAt ? '<br>Sincronizado em ' + new Date(profile.importedAt).toLocaleString('pt-BR') +
         (profile.syncOrigin ? ' · origem: ' + esc(syncOriginLabel(profile.syncOrigin)) : '') : '') +
       '</div></div></div>';
@@ -993,34 +898,9 @@ async function loadExtensions() {
       : pre ? 'Estado: ' + pre.state + (pre.error ? ' — ' + pre.error : '') : 'Não instalada';
     const el = document.createElement('div'); el.className = 'ext-card';
     el.innerHTML = '<div class="title">' + esc(e.name) + '</div><div class="sub">' + esc(e.blurb) + '</div>' +
-      '<div class="sub extension-state">' + esc(state) + '</div>' +
-      '<div class="extension-actions">' +
-      (found
-        ? '<button class="primary reinstall">Reinstalar</button><button class="remove-extension">Desinstalar</button>'
-        : '<button class="primary install-extension">Instalar</button>') +
-      '</div>';
-    const installBtn = el.querySelector('.install-extension, .reinstall');
-    if (installBtn) installBtn.addEventListener('click', () => previewExtension({ link: e.repo }));
-    const removeBtn = el.querySelector('.remove-extension');
-    if (removeBtn) removeBtn.addEventListener('click', async () => {
-      if (!confirm('Desinstalar ' + e.name + '?')) return;
-      removeBtn.disabled = true;
-      removeBtn.textContent = 'Desinstalando…';
-      try {
-        const response = await fetch('/api/extensions/remove', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: found.id })
-        });
-        const result = await response.json();
-        if (!response.ok || result.error) throw new Error(result.error || 'Falha ao desinstalar.');
-        await loadExtensions();
-      } catch (err) {
-        removeBtn.disabled = false;
-        removeBtn.textContent = 'Desinstalar';
-        el.querySelector('.extension-state').textContent = 'Erro ao desinstalar: ' + err.message;
-      }
-    });
+      '<div class="sub">' + esc(state) + '</div>' +
+      '<button class="primary">' + (found ? 'Reinstalar' : 'Instalar') + '</button>';
+    el.querySelector('button').addEventListener('click', () => previewExtension({ link: e.repo }));
     rec.appendChild(el);
   });
 
@@ -1117,9 +997,7 @@ function mergeSpotifyProfile(data) {
   const when = data.importedAt || new Date().toISOString();
   const profile = {
     displayName: data.profile.displayName, photoUrl: data.profile.photoUrl || null,
-    email: data.profile.email || null, spotifyId: data.profile.spotifyId || null,
-    profileUrl: data.profile.profileUrl || null, followers: data.profile.followers ?? null,
-    country: data.profile.country || null, plan: data.profile.plan || null, items,
+    plan: data.profile.plan || null, items,
     importedAt: when, syncedAt: when, source: 'spotify', syncOrigin: 'oficial',
   };
   store.set('profile', profile);

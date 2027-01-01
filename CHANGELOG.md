@@ -1,12 +1,3 @@
-## 2.10.0 — player aprimorado e perfil Spotify mais completo
-
-- Player com controle de volume, silenciar/restaurar e persistência local da preferência.
-- Barra de progresso com pré-visualização dos tempos durante a busca e atualização ao soltar o controle.
-- Estados de carregamento e erro de áudio mais claros, com ação de tentar novamente.
-- Integração Media Session ampliada para comandos de reprodução, faixa anterior/próxima e busca de posição, quando suportados pelo navegador/dispositivo.
-- Sincronização oficial do Spotify agora preserva ID da conta, e-mail, link do perfil, seguidores, país, assinatura e foto, além dos itens da biblioteca.
-- Link para abrir o perfil oficial exibido no cartão de conta quando fornecido pela API.
-
 ## 2.9.0 — diagnóstico real, 5 extensões e reserva SoundCloud
 
 - **Cinco pré-instaladas**: além de Melzo — Spotify Pro, Melzo Upgrade
@@ -33,7 +24,7 @@
   casa são rejeitados; stream criptografado (DRM) não é contornado e
   vira motivo no diagnóstico. HLS aberto é remontado pelo servidor
   para tocar no Android; o link de remontagem é assinado e expira.
-- Cache da interface atualizado para `musicas-shell-v2.10.0`.
+- Cache da interface atualizado para `musicas-shell-v2.9.0`.
 
 ## 2.8.0 — sincronização completa: oficial + link público + reserva
 
