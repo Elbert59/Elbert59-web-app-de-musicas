@@ -1,3 +1,32 @@
+## 3.1.2 — qualidade escolhível, modo rigoroso e cache de resolução
+
+Aprendizados do estudo da extensão Melzo — JioSaavn, aplicados com
+implementação própria (sem reutilizar código dela):
+
+- **Qualidade 320/160/96 kbps escolhível** na Biblioteca ("Qualidade
+  e casamento"): o pedido vai às extensões (`myspoti.settings`
+  agora entrega `quality`/`strict` de verdade no executor) e à
+  reserva SoundCloud, que escolhe a maior qualidade que não passa
+  do pedido. **Economia de dados força 96 kbps** sem apagar a
+  escolha guardada.
+- **Modo rigoroso ligável/desligável** (ligado por padrão): só a
+  gravação oficial. Palavras **duras** de outra gravação (cover,
+  remix, karaokê, slowed, nightcore, lofi, instrumental...) rejeitam
+  sempre, nos dois sentidos; palavras **suaves** (ao vivo, acústico,
+  unplugged, demo, reprise, radio edit) rejeitam no rigoroso e, fora
+  dele, custam 15 pontos — com limiares de título/artista/duração
+  mais soltos para aceitar o casamento próximo.
+- **Cache de resolução com limite** (`lib/resolve-cache.js`): acerto
+  vale **10 minutos**, falha vale **90 segundos**, no máximo 64
+  entradas (configurável por `RESOLVE_CACHE_MAX`). Chave inclui
+  qualidade e modo; tentativa com exclusões nunca usa o cache.
+- **Orçamento de tempo por resolução** (45s padrão,
+  `RESOLVE_BUDGET_MS`): ondas param quando o orçamento acaba, com
+  diagnóstico claro. A **primeira requisição ganha prazo maior**
+  (20s, `FIRST_REQUEST_TIMEOUT_MS`) para rede móvel lenta; as
+  seguintes, 12s (`NEXT_REQUEST_TIMEOUT_MS`).
+- Cache da interface atualizado para `musicas-shell-v3.1.2`.
+
 ## 3.1.1 — casamento de candidato e limite de pedidos
 
 - **Pontuação de casamento em todas as fontes** (`lib/match.js`,

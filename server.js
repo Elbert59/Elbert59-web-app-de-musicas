@@ -17,6 +17,7 @@ const { fetchPublicProfile } = require('./lib/public-profile');
 const { resolveSoundCloud, streamSoundCloudHls } = require('./lib/soundcloud');
 const { evaluateCandidate, buildSearchPlan } = require('./lib/match');
 const { SlidingWindowLimiter, rateLimitMessage } = require('./lib/rate-limit');
+const { ResolveCache } = require('./lib/resolve-cache');
 
 // Janela de pedidos por fonte: esperar um pouco antes de chamar a
 // extensão de novo evita bloqueio e o falso "não encontrou".
@@ -29,6 +30,26 @@ const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const VERSION = require('./package.json').version;
 const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
+// Orçamento total de uma resolução e prazos por onda: a primeira
+// requisição ganha mais tempo (rede móvel lenta pode demorar a
+// responder a primeira), as seguintes são mais curtas.
+const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 45000);
+const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 20000);
+const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 12000);
+// Acerto 10min / falha 90s, tamanho limitado (lib/resolve-cache.js).
+const resolveCache = new ResolveCache({
+  maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
+});
+// Preferências de reprodução vindas do aparelho, saneadas aqui:
+// qualidade 320/160/96 (economia de dados força 96) e modo rigoroso.
+function playbackPrefs(track) {
+  const raw = (track && track.prefs) || {};
+  let qualityKbps = [320, 160, 96].includes(Number(raw.qualityKbps))
+    ? Number(raw.qualityKbps) : 320;
+  const dataSaver = raw.dataSaver === true;
+  if (dataSaver) qualityKbps = 96;
+  return { qualityKbps, dataSaver, strict: raw.strict !== false };
+}
 const PREINSTALL_EXTENSIONS = !/^(0|false|off|nao|não)$/i.test(String(process.env.PREINSTALL_EXTENSIONS || '1').trim());
 const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
@@ -333,7 +354,7 @@ function extensionFromZip(buf) {
   if (!mKey || !jKey) throw new Error('ZIP precisa conter manifest.json e main.js');
   return { manifest: JSON.parse(files[mKey].toString('utf8')), main: files[jKey].toString('utf8') };
 }
-function runExtension(id, hook, track, timeoutMs) {
+function runExtension(id, hook, track, timeoutMs, settings) {
   return new Promise((resolve) => {
     const dir = path.join(EXT_DIR, id);
     const env = { PATH: process.env.PATH };
@@ -352,6 +373,7 @@ function runExtension(id, hook, track, timeoutMs) {
     });
     child.stdin.end(JSON.stringify({
       manifestPath: path.join(dir, 'manifest.json'), mainPath: path.join(dir, 'main.js'), hook, track,
+      settings: settings || {},
     }));
   });
 }
@@ -556,10 +578,19 @@ function extensionCandidate(track, result) {
     isrc: result.isrc || (result.isrcMatched ? track.isrc : ''),
   };
 }
-function evaluateExtensionResult(track, result) {
+function evaluateExtensionResult(track, result, prefs) {
   const candidate = extensionCandidate(track, result);
   if (!candidate) return null;
-  return evaluateCandidate(track, candidate);
+  return evaluateCandidate(track, candidate, prefs);
+}
+// Qualidade informada pela fonte: prefere a maior que não passa do
+// pedido; acima do pedido perde, principalmente economizando dados.
+function qualityFit(result, prefs) {
+  const kbps = Number(result && (result.kbps || result.bitrateKbps ||
+    (result.bitrate ? result.bitrate / 1000 : 0))) || 0;
+  if (!kbps) return 0;
+  if (kbps <= prefs.qualityKbps) return kbps / prefs.qualityKbps * 4;
+  return -Math.min(8, (kbps - prefs.qualityKbps) / 32);
 }
 
 async function validateExtensionAudio(url, track) {
@@ -567,7 +598,7 @@ async function validateExtensionAudio(url, track) {
   if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
   try {
     const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
-      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.1.1' }, signal: AbortSignal.timeout(12000) });
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.1.2' }, signal: AbortSignal.timeout(12000) });
     const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
       Number(r.headers.get('content-length')) || 0;
     try { await r.body.cancel(); } catch { /* ok */ }
@@ -612,6 +643,9 @@ function likelyBrazilian(track) {
 }
 
 async function resolveAudio(track, exclude) {
+  const prefs = playbackPrefs(track);
+  const deadline = Date.now() + RESOLVE_BUDGET_MS;
+  const leftMs = () => deadline - Date.now();
   await ensurePreinstalledExtensions('primeira reprodução');
   // Exclusões vindas do aparelho (fonte/candidato que devolveu áudio
   // curto) + cache de rejeitados do servidor. Aceita o formato novo
@@ -626,6 +660,23 @@ async function resolveAudio(track, exclude) {
       excludedCandidates.add(String(candidate));
       rejected.set(String(candidate), Date.now());
     }
+  }
+  // Cache de resolução: acerto recente (10min) toca sem gastar rede;
+  // falha recente (90s) responde na hora em vez de martelar as fontes.
+  // Com exclusões (tentando outra fonte) o cache nunca entra.
+  const cacheKey = trackKey(track) + '|' + prefs.qualityKbps + '|' +
+    (prefs.strict ? 'rigoroso' : 'solto');
+  const useCache = !excludedExtensions.size &&
+    !(exclude && typeof exclude === 'object' && (exclude.candidates || []).length);
+  if (useCache) {
+    const cached = resolveCache.get(cacheKey);
+    if (cached && cached.kind === 'hit')
+      return Object.assign({}, cached.value, { cached: true, prefs });
+    if (cached && cached.kind === 'miss')
+      return Object.assign({}, cached.value, { cached: true, prefs,
+        error: cached.value.error + ' (falha de ' +
+          Math.max(1, Math.round(cached.ageMs / 1000)) +
+          's atrás guardada por 90s para não martelar as fontes; tente de novo já já)' });
   }
   let exts = listExtensions().filter((e) => e.active && !excludedExtensions.has(e.name));
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
@@ -658,7 +709,18 @@ async function resolveAudio(track, exclude) {
   for (const name of excludedExtensions)
     diagByExtension.set(name, { extension: name, ok: false,
       error: 'excluída nesta tentativa (devolveu áudio curto no aparelho)', http: [] });
+  let waveIndex = 0;
   for (const wave of waves) {
+    if (leftMs() < 3000) {
+      diagByExtension.set('Orçamento de tempo', { extension: 'Orçamento de tempo',
+        ok: false, http: [],
+        error: 'orçamento de ' + Math.round(RESOLVE_BUDGET_MS / 1000) +
+          's da resolução esgotado; as fontes restantes não foram chamadas' });
+      break;
+    }
+    const waveTimeout = Math.max(3000, Math.min(
+      waveIndex === 0 ? FIRST_REQUEST_TIMEOUT_MS : NEXT_REQUEST_TIMEOUT_MS, leftMs()));
+    waveIndex++;
     const results = await Promise.all(wave.exts.map(async (ext, order) => {
       if (rateLimitedSources.has(ext.name)) return null;
       // Respeita a janela da fonte: espera curta ou diagnóstico claro.
@@ -676,6 +738,11 @@ async function resolveAudio(track, exclude) {
         cover: track.cover, isrc: searchPlan.isrc || undefined,
         language: searchPlan.language, languages: searchPlan.languages,
         searchQueries: searchPlan.queries,
+        qualityKbps: prefs.qualityKbps, dataSaver: prefs.dataSaver,
+        strict: prefs.strict,
+      }, waveTimeout, {
+        quality: prefs.qualityKbps + ' kbps', qualityKbps: prefs.qualityKbps,
+        strict: prefs.strict, dataSaver: prefs.dataSaver,
       });
       const retryMs = rateLimitRetryMs(r);
       if (retryMs) { sourceLimiter.penalize(ext.name, retryMs); rateLimitedSources.add(ext.name); }
@@ -694,7 +761,7 @@ async function resolveAudio(track, exclude) {
       }
       // Mesma pontuação da reserva para o candidato informado:
       // outra versão (live/cover/remix...) não toca disfarçada.
-      const match = evaluateExtensionResult(track, r.result);
+      const match = evaluateExtensionResult(track, r.result, prefs);
       if (match && !match.ok) {
         rejected.set(candidate, Date.now());
         excludedCandidates.add(candidate);
@@ -714,14 +781,18 @@ async function resolveAudio(track, exclude) {
         mimeType: r.result.mimeType || null, match: match || null,
         // Sem metadado do candidato, a pontuação é neutra: uma fonte
         // que comprovou o casamento ganha da que só devolveu a URL.
-        matchScore: match ? match.score : 65, order };
+        matchScore: (match ? match.score : 65) + qualityFit(r.result, prefs), order,
+        kbps: Number(r.result.kbps || r.result.bitrateKbps) || null };
     }));
     const candidates = results.filter(Boolean)
       .sort((a, b) => b.matchScore - a.matchScore || a.order - b.order);
     if (candidates.length) {
       const winner = candidates[0];
       delete winner.matchScore; delete winner.order;
-      return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
+      const answer = Object.assign(winner,
+        { diagnostics: [...diagByExtension.values()], prefs });
+      if (useCache) resolveCache.setHit(cacheKey, answer);
+      return answer;
     }
   }
   if (!exts.length && !excludedExtensions.size) diagByExtension.set('Extensões',
@@ -732,9 +803,13 @@ async function resolveAudio(track, exclude) {
   if (!excludedExtensions.has('SoundCloud (reserva interna)')) {
     try {
       const fallback = await resolveSoundCloud(
-        Object.assign({}, track, { title: cleanTitle }), [...excludedCandidates]);
+        Object.assign({}, track, { title: cleanTitle }), [...excludedCandidates],
+        { strict: prefs.strict, qualityKbps: prefs.qualityKbps, deadline });
       diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
-      return Object.assign(fallback, { diagnostics: [...diagByExtension.values()] });
+      const answer = Object.assign(fallback,
+        { diagnostics: [...diagByExtension.values()], prefs });
+      if (useCache) resolveCache.setHit(cacheKey, answer);
+      return answer;
     } catch (err) {
       const reasons = Array.isArray(err.reasons) && err.reasons.length
         ? ' — ' + err.reasons.slice(0, 3).join('; ') : '';
@@ -745,9 +820,11 @@ async function resolveAudio(track, exclude) {
     diagByExtension.set('SoundCloud (reserva interna)', { extension: 'SoundCloud (reserva interna)',
       ok: false, error: 'excluída nesta tentativa (devolveu áudio curto no aparelho)', http: [] });
   }
-  return { ok: false,
+  const failure = { ok: false,
     error: 'Nenhuma fonte resolveu a música inteira agora. Motivos por fonte abaixo — nada de prévia foi tocado.',
-    diagnostics: [...diagByExtension.values()] };
+    diagnostics: [...diagByExtension.values()], prefs };
+  if (useCache) resolveCache.setMiss(cacheKey, failure);
+  return failure;
 }
 
 

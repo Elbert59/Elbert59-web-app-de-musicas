@@ -29,9 +29,45 @@ function renderDataSaver() {
     b.textContent = label; b.classList.toggle('active', dataSaver());
   }
 }
-function toggleDataSaver() { store.set('dataSaver', !store.get('dataSaver', false)); renderDataSaver(); }
+function toggleDataSaver() { store.set('dataSaver', !store.get('dataSaver', false)); renderDataSaver(); renderPlaybackPrefs(); }
 $('dataSaverBtn').addEventListener('click', toggleDataSaver);
 $('dataSaverSide').addEventListener('click', toggleDataSaver);
+
+// Qualidade 320/160/96 + modo rigoroso (só gravação oficial).
+// Economia de dados força 96 kbps no pedido, sem apagar a escolha.
+function playbackPrefs() {
+  const qualityKbps = [320, 160, 96].includes(Number(store.get('qualityKbps', 320)))
+    ? Number(store.get('qualityKbps', 320)) : 320;
+  return { qualityKbps, strict: store.get('strictMatch', true) !== false,
+    dataSaver: Boolean(dataSaver()) };
+}
+function renderPlaybackPrefs() {
+  const prefs = playbackPrefs();
+  document.querySelectorAll('#qualityRow [data-quality]').forEach((b) => {
+    const active = Number(b.dataset.quality) === prefs.qualityKbps;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-pressed', String(active));
+    b.textContent = b.dataset.quality + ' kbps' +
+      (prefs.dataSaver && Number(b.dataset.quality) === 96 ? ' (economia)' : '');
+  });
+  const strictBtn = $('strictBtn');
+  if (strictBtn) {
+    strictBtn.textContent = prefs.strict
+      ? 'Modo rigoroso ligado — só a gravação oficial'
+      : 'Modo rigoroso desligado — aceita ao vivo/acústico';
+    strictBtn.classList.toggle('active', prefs.strict);
+    strictBtn.setAttribute('aria-pressed', String(prefs.strict));
+  }
+}
+document.querySelectorAll('#qualityRow [data-quality]').forEach((b) =>
+  b.addEventListener('click', () => {
+    store.set('qualityKbps', Number(b.dataset.quality));
+    resolveCache.clear(); renderPlaybackPrefs();
+  }));
+if ($('strictBtn')) $('strictBtn').addEventListener('click', () => {
+  store.set('strictMatch', !playbackPrefs().strict);
+  resolveCache.clear(); renderPlaybackPrefs();
+});
 
 // ---------- navegação ----------
 let lastScreen = 'home';
@@ -332,7 +368,7 @@ function preResolve(tracks) {
   for (const t of tracks) {
     if (resolveCache.has(t.id)) continue;
     fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ track: t }) }).then((x) => x.json())
+      body: JSON.stringify({ track: Object.assign({}, t, { prefs: playbackPrefs() }) }) }).then((x) => x.json())
       .then((r) => { if (r.ok) resolveCache.set(t.id, r); }).catch(() => {});
   }
 }
@@ -390,7 +426,7 @@ async function playAt(i, opts) {
     let r = !exclusions.extensions.length && !exclusions.candidates.length &&
       resolveCache.get(t.id);
     if (!r) {
-      const payload = Object.assign({}, t, { exclusions });
+      const payload = Object.assign({}, t, { exclusions, prefs: playbackPrefs() });
       r = await fetch('/api/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ track: payload }), signal: resolveAbort.signal }).then((x) => x.json());
     }
@@ -1389,12 +1425,12 @@ async function initAuth() {
 function updateOffline() { $('offlineBar').hidden = navigator.onLine; }
 window.addEventListener('online', updateOffline);
 window.addEventListener('offline', updateOffline);
-updateOffline(); renderDataSaver(); renderProfileBox(); renderHome(); initAuth();
+updateOffline(); renderDataSaver(); renderPlaybackPrefs(); renderProfileBox(); renderHome(); initAuth();
 if ('serviceWorker' in navigator) {
   let swReloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.1.1', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.1.2', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }
