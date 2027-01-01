@@ -5,8 +5,10 @@
  * - Busca de catálogo: Deezer + iTunes (APIs públicas, sem chave)
  * - Extensões Myspoti: registro com confirmação, execução isolada
  *   em processo filho (lib/runner.js), só hosts declarados, sem cookies.
- * - Resolução sequencial: Melzo — JioSaavn, Melzo — Spotify Pro,
- *   Melzo Upgrade e YouTube Music Download Helper. Sem SoundCloud,
+ * - Resolução sequencial: Elbert — Fonte Completa (extensão própria,
+ *   JioSaavn + YouTube Music, pacote local em extensions/) como fonte
+ *   principal; Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e
+ *   YouTube Music Download Helper como reserva. Sem SoundCloud,
  *   sem prévia.
  */
 const http = require('http');
@@ -35,19 +37,18 @@ const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
 // Orçamento total de uma resolução e prazos por onda: a primeira
 // requisição ganha mais tempo (rede móvel lenta pode demorar a
 // responder a primeira), as seguintes são mais curtas.
-// Quatro fontes, sequenciais e sem corrida: Melzo — JioSaavn
-// primeiro (rápida, forte em repertório indiano); depois três fontes
-// de YouTube Music — Melzo — Spotify Pro, Melzo Upgrade e YouTube
-// Music Download Helper — fortes em brasileiro/ocidental. Sem
-// SoundCloud e sem nenhuma outra fonte. Cada fonte tem teto próprio
-// dentro do orçamento total, para uma lenta nunca roubar o tempo
-// das seguintes. Prazos por fonte maiores que na 3.5.0 (24s + 40s +
-// 32s + 44s = 140s), mas a PRIMEIRA tentativa de cada fonte é curta
-// (8s/12s/10s/14s): fonte lenta é abandonada rápido e sobra tempo
-// para as outras; o teto maior só é gasto quando a fonte responde
-// rápido sem achar e ganha as variantes de título/artista (com e
-// sem feat.). Se as quatro travarem na primeira, são ~44s no total.
-const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 140000);
+// Fontes sequenciais e sem corrida: Elbert — Fonte Completa
+// primeiro (extensão própria, JioSaavn + YouTube Music, teto 80s);
+// depois as reservas Melzo — JioSaavn (24s), Melzo — Spotify Pro
+// (40s), Melzo Upgrade (32s) e YouTube Music Download Helper (44s),
+// dentro do orçamento total de 200s. Sem SoundCloud. Cada fonte tem
+// teto próprio para uma lenta nunca roubar o tempo das seguintes; a
+// primeira tentativa das reservas é curta (8s/12s/10s/14s) e o teto
+// maior só é gasto com resposta rápida sem achar, nas variantes.
+const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 200000);
+const ELBERT_TIMEOUT_MS = Number(process.env.ELBERT_TIMEOUT_MS || 55000);
+const ELBERT_NEXT_TIMEOUT_MS = Number(process.env.ELBERT_NEXT_TIMEOUT_MS || 35000);
+const ELBERT_BUDGET_MS = Number(process.env.ELBERT_BUDGET_MS || 80000);
 const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 8000);
 const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
 const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 24000);
@@ -82,6 +83,10 @@ const EXT_DIR = path.join(DATA, 'extensions');
 fs.mkdirSync(EXT_DIR, { recursive: true });
 
 const RECOMMENDED = [
+  // Áudio — fonte principal própria (pacote local do projeto)
+  { slug: 'elbert-fonte-completa', name: 'Elbert — Fonte Completa', category: 'Áudio',
+    blurb: 'Extensão própria do Elbert: JioSaavn + YouTube Music numa fonte só, casamento rigoroso, qualidade escolhível e diagnóstico claro. Pré-instalada do pacote local.',
+    repo: '', local: true },
   // Áudio — fontes de música completa
   { slug: 'aster', name: 'Aster', category: 'Áudio', blurb: 'NetEase e Qobuz, FLAC hi-res quando houver, letras sincronizadas.', repo: 'https://github.com/1llusionxD28/hi-res-lossless' },
   { slug: 'ima-flow', name: 'Ima-Flow', category: 'Áudio', blurb: 'FLAC lossless e AAC 320k verificados, em paralelo e sem espera.', repo: 'https://github.com/hunter-pkg/ima-flow' },
@@ -105,21 +110,33 @@ const RECOMMENDED = [
   { slug: 'never-play', name: 'Never Play', category: 'Experiência', blurb: 'Pula músicas, artistas, álbuns e palavras que você nunca quer ouvir.', repo: 'https://github.com/VanshBhardwaj24/orpheon-never-play' },
 ];
 // Em hospedagem com disco temporário, data/extensions some a cada
-// deploy/reinício. A pedido do dono, quatro fontes voltam sozinhas
-// e entram na resolução, nesta ordem: Melzo — JioSaavn, Melzo —
-// Spotify Pro, Melzo Upgrade e YouTube Music Download Helper.
-// Sequenciais, sem corrida e com teto por fonte para não estourar o
-// orçamento. As outras continuam na loja para instalação manual,
-// mas não são pré-instaladas nem entram na resolução de áudio. Sem
-// SoundCloud e sem reserva: se nenhuma das quatro resolver a música
-// inteira, o erro é mostrado e nada toca.
-const PREINSTALLED_SLUGS = ['melzo-jiosaavn', 'melzo-spotify-pro',
-  'melzo-upgrade', 'youtube-music-download-helper'];
+// deploy/reinício. As fontes voltam sozinhas e entram na resolução,
+// nesta ordem: Elbert — Fonte Completa (pacote local, sem rede),
+// Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube
+// Music Download Helper. Sequenciais, sem corrida e com teto por
+// fonte. As outras continuam na loja para instalação manual, mas
+// não são pré-instaladas nem entram na resolução. Sem SoundCloud:
+// se nenhuma resolver a música inteira, o erro é mostrado.
+const PREINSTALLED_SLUGS = ['elbert-fonte-completa', 'melzo-jiosaavn',
+  'melzo-spotify-pro', 'melzo-upgrade', 'youtube-music-download-helper'];
+// Pacote local da extensão própria: pré-instala sem rede, direto dos
+// arquivos versionados no projeto (extensions/elbert-fonte-completa/).
+const LOCAL_EXTENSION_DIR = path.join(ROOT, 'extensions', 'elbert-fonte-completa');
+function loadLocalExtension() {
+  const manifest = JSON.parse(fs.readFileSync(
+    path.join(LOCAL_EXTENSION_DIR, 'manifest.json'), 'utf8'));
+  const main = fs.readFileSync(path.join(LOCAL_EXTENSION_DIR, 'main.js'), 'utf8');
+  if (!manifest || !main || main.length < 10)
+    throw new Error('pacote local da Elbert — Fonte Completa incompleto');
+  return { manifest, main };
+}
 const ACTIVE_SOURCE_SLUGS = PREINSTALLED_SLUGS;
 function activeSourceSlug(ext) {
   if (!ext) return null;
   if (ACTIVE_SOURCE_SLUGS.includes(ext.sourceSlug)) return ext.sourceSlug;
   const name = ext.name || ''; const id = ext.id || '';
+  if (/fonte completa/i.test(name) || /fonte-completa/i.test(id))
+    return 'elbert-fonte-completa';
   if (/jiosaavn/i.test(name) || /jiosaavn/i.test(id)) return 'melzo-jiosaavn';
   if (/youtube music download helper/i.test(name) || /yexe\.myspoti\.youtubemusic$/i.test(id))
     return 'youtube-music-download-helper';
@@ -484,7 +501,7 @@ function markPreinstalledRemoved(slug) {
 // instalação manual futura a cada reinício.
 function migrateToActiveSources() {
   const state = readPreinstallState();
-  if (state.fourSourcesV350) return [];
+  if (state.fiveSourcesV360) return [];
   const removed = [];
   for (const ext of listExtensions()) {
     const slug = activeSourceSlug(ext);
@@ -504,13 +521,13 @@ function migrateToActiveSources() {
       removed.push(ext.name);
     } catch { /* segue: resolução ignora as outras de qualquer forma */ }
   }
-  state.fourSourcesV350 = new Date().toISOString();
-  // As quatro voltam a ser desejadas mesmo se foram removidas antes.
+  state.fiveSourcesV360 = new Date().toISOString();
+  // As cinco voltam a ser desejadas mesmo se foram removidas antes.
   state.removedSlugs = (state.removedSlugs || [])
     .filter((slug) => !ACTIVE_SOURCE_SLUGS.includes(slug));
   writePreinstallState(state);
   if (removed.length)
-    console.log('[extensões] Quatro fontes (3.5.0): removidas do servidor: ' +
+    console.log('[extensões] Cinco fontes (3.6.0): removidas do servidor: ' +
       removed.join(', ') + '. Continuam na loja para instalar manualmente.');
   return removed;
 }
@@ -521,8 +538,8 @@ function ensurePreinstalledExtensions(reason) {
   const installed = listExtensions();
   const present = installedPreinstalledSlugs(installed);
   const removed = new Set(readPreinstallState().removedSlugs || []);
-  // Instala as que faltarem das quatro fontes, respeitando remoção
-  // manual feita depois da migração 3.5.0.
+  // Instala as que faltarem das fontes, respeitando remoção manual
+  // feita depois da migração 3.6.0. A principal vem do pacote local.
   const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug) && !removed.has(entry.slug));
   if (!targets.length) {
     const activeNames = preinstalledCatalog()
@@ -548,10 +565,12 @@ function ensurePreinstalledExtensions(reason) {
     const results = [];
     for (const entry of targets) {
       try {
-        const ext = await fetchExtensionFromLink(entry.repo);
+        const ext = entry.local ? loadLocalExtension()
+          : await fetchExtensionFromLink(entry.repo);
         if (!ext.manifest || !ext.main) throw new Error('manifest.json/main.js incompletos');
         const priority = PREINSTALLED_SLUGS.indexOf(entry.slug) + 1;
-        const id = saveExtension(ext.manifest, ext.main, entry.repo,
+        const id = saveExtension(ext.manifest, ext.main,
+          entry.local ? 'pacote local do projeto' : entry.repo,
           { preinstalled: true, sourceSlug: entry.slug, priority });
         results.push({ slug: entry.slug, name: entry.name, ok: true, id, error: null });
         console.log('[extensões] Pré-instalada: ' + entry.name + ' (' + id + ').');
@@ -566,9 +585,9 @@ function ensurePreinstalledExtensions(reason) {
     extensionBootstrap.status = okCount === targets.length ? 'ready' : okCount ? 'partial' : 'failed';
     extensionBootstrap.finishedAt = new Date().toISOString();
     extensionBootstrap.message = extensionBootstrap.status === 'ready'
-      ? 'Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube Music Download Helper pré-instaladas e ativas: as quatro únicas fontes, nesta ordem. As outras ficam na loja para instalar manualmente.'
+      ? 'Elbert — Fonte Completa (principal, pacote local), Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube Music Download Helper pré-instaladas e ativas, nesta ordem. As outras ficam na loja para instalar manualmente.'
       : extensionBootstrap.status === 'partial'
-        ? 'Parte das quatro fontes foi pré-instalada; o resto falhou agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.'
+        ? 'Parte das fontes foi pré-instalada; o resto falhou agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.'
         : 'Não foi possível pré-instalar as fontes agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.';
     console.log('[extensões] Pré-instalação ' + extensionBootstrap.status + ': ' +
       okCount + '/' + targets.length + ' concluída(s).');
@@ -666,6 +685,10 @@ function describeExtensionFailure(r, extensionName) {
   const trace = describeHttpTrace(r && r.http);
   const blocked = Array.isArray(r && r.http) && r.http.some((h) => [401, 403].includes(h.status) || h.note);
   const text = String(own || '');
+  // A extensão própria já devolve diagnóstico completo por fonte
+  // interna (JioSaavn/YouTube Music) e melhor candidato: mostra ele.
+  if (/fonte completa/i.test(extensionName || '') && text.length > 40)
+    return text.slice(0, 320);
   // Diagnóstico curto e claro: uma frase por fonte, sem despejar
   // host/status de cada pedido na tela.
   const isJio = /jiosaavn/i.test(extensionName || '');
@@ -737,8 +760,8 @@ function bestRejectedFromResult(track, result, prefs) {
   }
   return best;
 }
-function describeBestRejected(best) {
-  if (!best) return '';
+function describeBestRejected(best, alreadyDescribed) {
+  if (!best || alreadyDescribed) return '';
   const label = [best.title, best.artist].filter(Boolean).join(' — ');
   return ' Melhor candidato rejeitado: “' + label + '”' +
     (best.score !== null && best.score !== undefined
@@ -800,7 +823,7 @@ async function resolveAudio(track, exclude) {
   const leftMs = () => deadline - Date.now();
   await ensurePreinstalledExtensions('primeira reprodução');
   // Exclusões vindas do aparelho: só o candidato que devolveu áudio
-  // curto é pulado; as quatro fontes continuam sendo tentadas na ordem.
+  // curto é pulado; as fontes continuam sendo tentadas na ordem.
   // Nomes de outras fontes vindos de clientes antigos são ignorados
   // por completo — não entram na resolução nem no diagnóstico.
   const rejected = rejectedSet(track);
@@ -828,12 +851,12 @@ async function resolveAudio(track, exclude) {
       return Object.assign({}, cached.value, { cached: true, prefs,
         error: cached.value.error + ' (falha recente, guardada por 30s; tente de novo já já)' });
   }
-  // Quatro fontes, sequenciais e sem conflito: só Melzo — JioSaavn,
-  // Melzo — Spotify Pro, Melzo Upgrade e YouTube Music Download
-  // Helper entram na resolução, mesmo que outra extensão seja
-  // instalada manualmente depois. Cada uma tem teto próprio dentro
-  // do orçamento total. Sem corrida, sem SoundCloud, sem reserva:
-  // se nenhuma resolver, o erro é mostrado e nada toca.
+  // Fontes sequenciais e sem conflito: Elbert — Fonte Completa
+  // primeiro; Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e
+  // YouTube Music Download Helper como reserva. Outra extensão
+  // instalada manualmente não entra na resolução. Cada fonte tem
+  // teto próprio dentro do orçamento total. Sem corrida, sem
+  // SoundCloud: se nenhuma resolver, o erro é mostrado.
   const bySlug = new Map();
   for (const e of listExtensions()) {
     const slug = activeSourceSlug(e);
@@ -886,6 +909,8 @@ async function resolveAudio(track, exclude) {
     const plan = (budgetMs, hook, timeouts) => ({ slug, budgetMs, hook,
       attempts: combos.slice(0, timeouts.length).map((combo, i) =>
         ({ ...combo, timeoutMs: timeouts[i] })) });
+    if (slug === 'elbert-fonte-completa') return plan(ELBERT_BUDGET_MS, 'audio-source',
+      [ELBERT_TIMEOUT_MS, ELBERT_NEXT_TIMEOUT_MS]);
     if (slug === 'melzo-jiosaavn') return plan(JIOSAAVN_BUDGET_MS, 'audio-source',
       [FIRST_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS]);
     if (slug === 'melzo-spotify-pro') return plan(SPOTIFY_PRO_BUDGET_MS, 'audio-source',
@@ -952,8 +977,10 @@ async function resolveAudio(track, exclude) {
       noteRejected(bestRejectedFromResult(track, r.result, prefs));
       if (!url) {
         const best = bestRejectedByExtension.get(ext.name);
+        const failureText = describeExtensionFailure(r, ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
-          error: describeExtensionFailure(r, ext.name) + describeBestRejected(best),
+          error: failureText + describeBestRejected(best,
+            /Melhor candidato rejeitado/.test(failureText)),
           bestCandidate: best || null,
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
         // Tempo esgotado/limite: não repete nesta fonte; a próxima
@@ -1015,7 +1042,7 @@ async function resolveAudio(track, exclude) {
   }
   const failure = { ok: false,
     error: 'Não achei a música inteira agora — nada de prévia foi tocado.',
-    diagnostics: [...diagByExtension.values()].slice(0, 4), prefs };
+    diagnostics: [...diagByExtension.values()].slice(0, 5), prefs };
   if (useCache) resolveCache.setMiss(cacheKey, failure);
   return failure;
 }
@@ -1140,8 +1167,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === '/api/extensions/preview' && req.method === 'POST') {
-      const { link, zipBase64 } = await readJson(req);
-      const ext = zipBase64 ? extensionFromZip(Buffer.from(zipBase64, 'base64'))
+      const { link, zipBase64, localSlug } = await readJson(req);
+      const ext = localSlug === 'elbert-fonte-completa' ? loadLocalExtension()
+        : zipBase64 ? extensionFromZip(Buffer.from(zipBase64, 'base64'))
                             : await fetchExtensionFromLink(String(link || ''));
       // Guarda temporariamente para instalar após confirmação (sem executar nada)
       const token = Math.random().toString(36).slice(2) + Date.now().toString(36);

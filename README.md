@@ -16,10 +16,12 @@ node server.js
 npm start
 ```
 
-Abra http://localhost:3000 — o servidor pré-instala sozinho as quatro
-fontes da reprodução, nesta ordem: **Melzo — JioSaavn**, **Melzo —
+Abra http://localhost:3000 — o servidor pré-instala sozinho as fontes
+da reprodução, nesta ordem: **Elbert — Fonte Completa** (extensão
+própria, pacote local em `extensions/elbert-fonte-completa/`, sem
+precisar de rede), depois as reservas **Melzo — JioSaavn**, **Melzo —
 Spotify Pro**, **Melzo Upgrade** e **YouTube Music Download Helper**,
-sem SoundCloud e sem nenhuma reserva. Busque uma música e
+sem SoundCloud. Busque uma música e
 toque; na aba **Extensões** dá para ver o diagnóstico, testar,
 desativar ou remover, e instalar manualmente as outras da loja —
 mas elas não entram na resolução de áudio. Instalações manuais
@@ -128,9 +130,9 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
 
 > ⚠️ Em hospedagem gratuita o disco costuma ser temporário: extensões
 > instaladas somem a cada novo deploy/reinício. Por isso o servidor
-> pré-instala automaticamente as quatro fontes (**Melzo — JioSaavn**,
-> **Melzo — Spotify Pro**, **Melzo Upgrade** e **YouTube Music
-> Download Helper**, nesta ordem),
+> pré-instala automaticamente as fontes (**Elbert — Fonte Completa**
+> do pacote local, **Melzo — JioSaavn**, **Melzo — Spotify Pro**,
+> **Melzo Upgrade** e **YouTube Music Download Helper**, nesta ordem),
 > com log e diagnóstico na loja; se a rede falhar, abrir a loja de
 > novo tenta completar. Instalações manuais extras ainda somem sem
 > volume persistente.
@@ -150,11 +152,14 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   com progresso fino na base, fila, temporizador de sono, velocidade,
   gestos (deslizar p/ baixo minimiza, lados trocam), atalhos de
   teclado (espaço/setas) e Media Session. Sem prévia nunca.
-- **Extensões Myspoti**: só **Melzo — JioSaavn**, **Melzo — Spotify
-  Pro**, **Melzo Upgrade** e **YouTube Music Download Helper** são
-  pré-instaladas na inicialização (disco temporário; remoção manual é
-  respeitada) e são as quatro únicas fontes da reprodução. A loja
-  continua com as outras 13 para instalação manual
+- **Extensões Myspoti**: a fonte principal é a **Elbert — Fonte
+  Completa**, extensão própria (MIT, código em
+  `extensions/elbert-fonte-completa/`) que combina JioSaavn e YouTube
+  Music com casamento rigoroso, qualidade escolhível, cache e
+  diagnóstico por fonte. Ela é pré-instalada do pacote local, sem
+  rede; **Melzo — JioSaavn**, **Melzo — Spotify Pro**, **Melzo
+  Upgrade** e **YouTube Music Download Helper** seguem como reserva
+  sequencial. A loja continua com as outras para instalação manual
   por link de repositório GitHub ou ZIP (`manifest.json` + `main.js`),
   sempre com confirmação das permissões antes de rodar — mas instalar
   outra não muda as fontes.
@@ -162,11 +167,12 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   `require`/`process`/arquivos; `myspoti.http` é síncrono como na API
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
-- **Áudio completo**: quatro fontes sequenciais, sem corrida, sem
-  SoundCloud e sem reserva — **JioSaavn** (teto 24s), **Spotify Pro**
-  (40s), **Melzo Upgrade** (32s) e **YouTube Music Download Helper**
-  (44s, pelo gancho de download, usando o arquivo completo para
-  tocar), dentro de um orçamento total de 140s. A primeira tentativa
+- **Áudio completo**: fontes sequenciais, sem corrida e sem
+  SoundCloud — **Elbert — Fonte Completa** primeiro (teto 80s;
+  dentro dela, JioSaavn e YouTube Music na ordem do idioma da faixa),
+  depois as reservas **JioSaavn** (24s), **Spotify Pro** (40s),
+  **Melzo Upgrade** (32s) e **YouTube Music Download Helper** (44s),
+  dentro de um orçamento total de 200s. A primeira tentativa
   de cada fonte é curta (8s/12s/10s/14s): fonte lenta é abandonada
   rápido e sobra tempo para as outras; variante de título/artista
   (com e sem feat., principal e convidado, álbum-base sem "Deluxe

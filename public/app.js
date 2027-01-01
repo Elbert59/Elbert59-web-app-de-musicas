@@ -376,7 +376,7 @@ function setPlayerState(html, isError) {
   const box = $('playerState');
   box.innerHTML = html ? '<div class="state-panel' + (isError ? ' error' : '') + '">' + html + '</div>' : '';
 }
-const MAX_RESOLVE_TRIES = 3; // de novo sem o candidato curto, nas quatro fontes
+const MAX_RESOLVE_TRIES = 3; // de novo sem o candidato curto, nas fontes
 async function playAt(i, opts) {
   queueIndex = i;
   const t = queue[i]; if (!t) return;
@@ -404,7 +404,7 @@ async function playAt(i, opts) {
   const started = Date.now();
   const note = attemptState.tries
     ? 'O áudio anterior era curto e foi descartado — tentando de novo sem ele. Sem prévia: ou toca inteira, ou mostra o erro.'
-    : 'Quatro fontes em sequência: JioSaavn, Spotify Pro, Melzo Upgrade e YouTube Music Download Helper. Sem prévia: ou toca inteira, ou mostra o erro.';
+    : 'Fonte principal própria (Elbert — Fonte Completa: JioSaavn + YouTube Music) e reservas em sequência. Sem prévia: ou toca inteira, ou mostra o erro.';
   setPlayerState('<span class="spinner"></span><span class="state-title">Buscando áudio completo…</span>' +
     '<p class="muted"><span id="loadSecs">0</span>s · ' + esc(note) + '</p>' +
     '<div class="row-btns"><button id="cancelLoad">Cancelar</button></div>');
@@ -521,7 +521,7 @@ audio.addEventListener('loadedmetadata', () => {
   const actual = Number(audio.duration) || 0;
   if (expected > 60 && actual > 0 && (actual < 60 || actual < expected * 0.8)) {
     // Áudio curto no aparelho: descarta só o candidato e pede outra
-    // resolução nas quatro fontes, até achar completo.
+    // resolução nas fontes, até achar completo.
     audio.pause(); audio.removeAttribute('src'); audio.load();
     resolveCache.delete(currentTrack.id);
     $('playerSource').textContent = '';
@@ -1015,9 +1015,9 @@ async function loadExtensions() {
        bootstrap.status === 'disabled' ? 'Pré-instalação desativada' :
        bootstrap.status === 'partial' || bootstrap.status === 'failed' ? 'Pré-instalação incompleta' :
        'Diagnóstico das extensões') + '</span>' +
-      '<p class="muted">' + esc(bootstrap.message || 'Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube Music Download Helper são pré-instaladas e usadas na reprodução, nesta ordem. As outras ficam na loja para instalar manualmente.') + '</p>' +
+      '<p class="muted">' + esc(bootstrap.message || 'Elbert — Fonte Completa (principal, pacote local), Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube Music Download Helper são pré-instaladas e usadas na reprodução, nesta ordem. As outras ficam na loja para instalar manualmente.') + '</p>' +
       (states ? '<p class="muted">' + states + '</p>' : '') +
-      '<p class="muted">Instalar outra extensão não muda as fontes de reprodução: continuam só JioSaavn, Spotify Pro, Melzo Upgrade e YouTube Music Download Helper, sem reserva.</p>';
+      '<p class="muted">Instalar outra extensão não muda as fontes de reprodução: Elbert — Fonte Completa primeiro, depois as reservas JioSaavn, Spotify Pro, Melzo Upgrade e YouTube Music Download Helper.</p>';
   }
   clearTimeout(extensionPollTimer);
   if (bootstrap.status === 'installing') {
@@ -1048,7 +1048,7 @@ async function loadExtensions() {
       el.innerHTML = '<div class="title">' + esc(e.name) + '</div><div class="sub">' + esc(e.blurb) + '</div>' +
         '<div class="sub">' + esc(state) + '</div>' +
         '<button class="primary">' + (found ? 'Reinstalar' : 'Instalar') + '</button>';
-      el.querySelector('button').addEventListener('click', () => previewExtension({ link: e.repo }));
+      el.querySelector('button').addEventListener('click', () => previewExtension(e.local ? { localSlug: e.slug } : { link: e.repo }));
       grid.appendChild(el);
     });
     rec.appendChild(grid);
@@ -1426,6 +1426,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.5.1', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.6.0', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

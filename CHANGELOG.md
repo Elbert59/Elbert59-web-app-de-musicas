@@ -1,3 +1,46 @@
+## 3.6.0 — extensão própria: Elbert — Fonte Completa
+
+A pedido do dono, nasceu uma extensão Myspoti nova, muito melhor e
+atualizada, com código próprio (MIT) em
+`extensions/elbert-fonte-completa/` (`manifest.json`, `main.js`,
+`README.md`, `LICENSE`) — sem copiar código das Melzo:
+
+- **Duas fontes numa extensão só**: **JioSaavn** (AAC até 320 kbps,
+  forte em repertório indiano) e **YouTube Music** (gravação oficial,
+  forte em brasileiro/ocidental), na ordem do idioma/escrita da
+  faixa. Sessão de visitante renovada quando o player recusa,
+  páginas de continuação da busca e **caminho pelo álbum oficial**
+  (abre a lista de faixas do álbum quando a busca oscila).
+- **Casamento rigoroso** título (com/sem feat.), artista principal e
+  convidado, álbum-base, duração e ISRC; versões duras rejeitam
+  sempre, suaves rejeitam no modo rigoroso, remaster só perde
+  pontos. Tamanho real do arquivo conferido antes de entregar:
+  prévia disfarçada não toca.
+- **Qualidade escolhível** 320/160/96 nas duas fontes, **cache** de
+  acerto (10 min) e falha (90 s), **orçamento de tempo** e
+  **diagnóstico claro por fonte interna**, com melhor candidato
+  rejeitado e motivo. Ganchos `audio-source`, `download-source`
+  (prefere AAC/.m4a) e `status`.
+- **Integração**: pré-instalada como **fonte principal** a partir do
+  pacote local do projeto (sem rede, sobrevive a disco temporário);
+  Melzo — JioSaavn, Melzo — Spotify Pro, Melzo Upgrade e YouTube
+  Music Download Helper continuam como reserva sequencial.
+  Migração 3.6.0 reativa as cinco nas prioridades 1–5. Loja mostra a
+  extensão própria e reinstala do pacote local com confirmação.
+  Orçamento total 200s; teto da fonte principal 80s.
+- Cache da interface atualizado para `musicas-shell-v3.6.0`.
+
+Teste real local (disco limpo, 5/5 pré-instalaram, health 3.6.0):
+**as cinco músicas resolveram inteiras pela Elbert — Fonte
+Completa** — “Cedo Ou Tarde” (NX Zero, 11,9s), “Beauty and a Beat”
+(Justin Bieber, 1,8s), “POP!” (NAYEON, 1,9s), “Tum Hi Ho” (Arijit
+Singh, 2,1s) e “In the End” (Linkin Park, 1,8s). Isolada, com
+idioma hindi, “Tum Hi Ho” veio do JioSaavn em AAC 320; download em
+qualidade pequena entregou .m4a. Limite honesto: validado
+localmente, não no Render/celular — hospedagem com IP de datacenter
+pode ser recusada pelo YouTube Music; nesse caso as reservas
+assumem e o diagnóstico diz o motivo.
+
 ## 3.5.1 — feat./convidado, Deluxe, prazos e melhor candidato
 
 No Render, a busca do YouTube Music respondia mas não casava
