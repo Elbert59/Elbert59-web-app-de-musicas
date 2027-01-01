@@ -353,6 +353,8 @@ async function playAt(i, excludeExtension) {
   $('miniplayer').hidden = false;
   $('playerSource').textContent = '';
   $('lyricsBox').hidden = true;
+  $('lyricsBtn').classList.remove('on');
+  $('shareNotice').textContent = '';
   updateLike(); updateDownloadBadge(); renderQueue();
   paintGradient(t.cover);
   audio.pause(); audio.removeAttribute('src');
@@ -414,8 +416,8 @@ async function playAt(i, excludeExtension) {
   }
 }
 function paintGradient(cover) {
-  const overlay = $('playerOverlay');
-  overlay.style.background = '#1a1a1a';
+  const root = document.documentElement;
+  root.style.setProperty('--cover-rgb', '58,58,58');
   if (!cover) return;
   const img = new Image(); img.crossOrigin = 'anonymous';
   img.onload = () => {
@@ -425,12 +427,25 @@ function paintGradient(cover) {
       const d = ctx.getImageData(0, 0, 8, 8).data;
       let r = 0, g = 0, b = 0, n = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
-      r = Math.round(r / n * 0.75); g = Math.round(g / n * 0.75); b = Math.round(b / n * 0.75);
-      overlay.style.background = 'linear-gradient(180deg, rgb(' + r + ',' + g + ',' + b + ') 0%, #121212 62%)';
+      r = Math.round(r / n); g = Math.round(g / n); b = Math.round(b / n);
+      // cor viva p/ cartão de letra; gradiente escurece p/ preto no CSS
+      root.style.setProperty('--cover-rgb', r + ',' + g + ',' + b);
     } catch { /* capa sem CORS: mantém fundo padrão */ }
   };
   img.src = cover;
 }
+const ICON_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+const ICON_NEXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>';
+const ICON_HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.7-10-9.3C.4 8.6 2.3 5 5.7 5c2 0 3.4 1.1 4.3 2.4h4C15 6.1 16.3 5 18.3 5c3.4 0 5.3 3.6 3.7 6.7C19.5 16.3 12 21 12 21z" transform="scale(.94) translate(.8 0)"/></svg>';
+function setPlayIcons() {
+  const icon = audio.paused ? ICON_PLAY : ICON_PAUSE;
+  $('playBtn').innerHTML = icon;
+  $('miniPlay').innerHTML = icon;
+}
+$('miniNext').innerHTML = ICON_NEXT;
+$('likeBtn').innerHTML = ICON_HEART;
+setPlayIcons();
 function openPlayer() { $('playerOverlay').hidden = false; }
 function closePlayer() { $('playerOverlay').hidden = true; }
 $('playerClose').addEventListener('click', closePlayer);
@@ -441,22 +456,25 @@ $('miniplayer').addEventListener('click', (e) => {
 function togglePlay() { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); }
 $('playBtn').addEventListener('click', togglePlay);
 $('miniPlay').addEventListener('click', togglePlay);
-audio.addEventListener('play', () => { $('playBtn').textContent = '⏸'; $('miniPlay').textContent = '⏸'; });
-audio.addEventListener('pause', () => { $('playBtn').textContent = '▶'; $('miniPlay').textContent = '▶'; });
+audio.addEventListener('play', setPlayIcons);
+audio.addEventListener('pause', setPlayIcons);
 audio.addEventListener('ended', () => {
   if (repeat) { audio.currentTime = 0; audio.play(); } else next();
 });
 audio.addEventListener('timeupdate', () => {
   const dur = audio.duration || (currentTrack && currentTrack.durationSeconds) || 0;
   if (dur) {
-    $('progress').value = Math.round((audio.currentTime / dur) * 1000);
-    $('miniProgressFill').style.width = (audio.currentTime / dur * 100) + '%';
+    const pct = Math.min(100, audio.currentTime / dur * 100);
+    $('progress').value = Math.round(pct * 10);
+    $('progress').style.setProperty('--fill', pct + '%');
+    $('miniProgressFill').style.width = pct + '%';
   }
   $('timeNow').textContent = fmt(audio.currentTime);
   $('timeLeft').textContent = '-' + fmt(Math.max(0, dur - audio.currentTime));
   syncLyrics();
 });
 $('progress').addEventListener('input', (e) => {
+  e.target.style.setProperty('--fill', (e.target.value / 10) + '%');
   if (audio.duration) audio.currentTime = (e.target.value / 1000) * audio.duration;
 });
 function next() {
@@ -470,8 +488,8 @@ function prev() {
 $('nextBtn').addEventListener('click', next);
 $('miniNext').addEventListener('click', next);
 $('prevBtn').addEventListener('click', prev);
-$('shuffleBtn').addEventListener('click', (e) => { shuffle = !shuffle; e.currentTarget.classList.toggle('on', shuffle); });
-$('repeatBtn').addEventListener('click', (e) => { repeat = !repeat; e.currentTarget.classList.toggle('on', repeat); });
+$('shuffleBtn').addEventListener('click', (e) => { shuffle = !shuffle; e.currentTarget.classList.toggle('on', shuffle); e.currentTarget.setAttribute('aria-pressed', shuffle); });
+$('repeatBtn').addEventListener('click', (e) => { repeat = !repeat; e.currentTarget.classList.toggle('on', repeat); e.currentTarget.setAttribute('aria-pressed', repeat); });
 document.querySelectorAll('#speedRow .chip').forEach((c) => c.addEventListener('click', () => {
   audio.playbackRate = Number(c.dataset.speed);
   document.querySelectorAll('#speedRow .chip').forEach((x) => x.classList.toggle('active', x === c));
@@ -514,8 +532,9 @@ function renderQueue() {
 function liked() { return store.get('liked', []); }
 function updateLike() {
   const on = currentTrack && liked().some((x) => x.id === currentTrack.id);
-  $('likeBtn').textContent = on ? '♥' : '♡';
+  $('likeBtn').innerHTML = ICON_HEART;
   $('likeBtn').classList.toggle('on', !!on);
+  $('likeBtn').setAttribute('aria-pressed', !!on);
 }
 $('likeBtn').addEventListener('click', () => {
   if (!currentTrack) return;
@@ -542,22 +561,47 @@ let lyricLines = [];
 $('lyricsBtn').addEventListener('click', async () => {
   const box = $('lyricsBox');
   box.hidden = !box.hidden;
+  $('lyricsBtn').classList.toggle('on', !box.hidden);
   if (box.hidden || !currentTrack) return;
-  box.innerHTML = '<p class="muted">Buscando letra…</p>';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  box.innerHTML = '<h3>Letra</h3><p class="muted">Buscando letra…</p>';
   const r = await fetch('/api/lyrics', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ track: currentTrack }) }).then((x) => x.json()).catch(() => ({}));
-  if (!r.ok) { box.innerHTML = '<p class="muted">' + esc(r.error || 'Sem letra.') + '</p>'; lyricLines = []; return; }
+  if (!r.ok) { box.innerHTML = '<h3>Letra</h3><p class="muted">' + esc(r.error || 'Sem letra.') + '</p>'; lyricLines = []; return; }
   lyricLines = (Array.isArray(r.lines) ? r.lines : []).map((l) =>
     typeof l === 'string' ? { text: l, time: null } : { text: l.text || l.line || '', time: l.time ?? l.start ?? null });
-  box.innerHTML = lyricLines.map((l) => '<div class="line">' + esc(l.text) + '</div>').join('') ||
-    '<p class="muted">Letra vazia.</p>';
+  box.innerHTML = '<h3>Letra</h3>' + (lyricLines.map((l) => '<div class="line">' + esc(l.text) + '</div>').join('') ||
+    '<p class="muted">Letra vazia.</p>');
 });
 function syncLyrics() {
   if (!lyricLines.length || $('lyricsBox').hidden) return;
   let idx = -1;
   lyricLines.forEach((l, i) => { if (l.time != null && audio.currentTime >= l.time) idx = i; });
-  [...$('lyricsBox').children].forEach((el, i) => el.classList.toggle('now', i === idx));
+  [...$('lyricsBox').querySelectorAll('.line')].forEach((el, i) => el.classList.toggle('now', i === idx));
 }
+// mais opções (adicionar/baixar/dormir/velocidade) e compartilhar
+$('playerMoreBtn').addEventListener('click', () => {
+  const box = $('playerMore');
+  box.hidden = !box.hidden;
+  $('playerMoreBtn').setAttribute('aria-expanded', !box.hidden);
+  if (!box.hidden) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
+$('shareBtn').addEventListener('click', async () => {
+  if (!currentTrack) return;
+  const text = currentTrack.title + (currentTrack.artist ? ' — ' + currentTrack.artist : '');
+  const url = currentTrack.url || location.href;
+  try {
+    if (navigator.share) { await navigator.share({ title: text, text, url }); return; }
+    throw new Error('sem compartilhamento nativo');
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    try {
+      await navigator.clipboard.writeText(text + ' ' + url);
+      $('shareNotice').textContent = 'Link copiado ✓';
+    } catch { $('shareNotice').textContent = text; }
+    setTimeout(() => { $('shareNotice').textContent = ''; }, 3000);
+  }
+});
 // gestos
 let touchStart = null;
 $('playerOverlay').addEventListener('touchstart', (e) => {

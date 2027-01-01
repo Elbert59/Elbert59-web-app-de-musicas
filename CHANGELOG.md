@@ -1,3 +1,27 @@
+## 3.0.0 — player redesenhado no estilo Spotify atual
+
+- **Fundo**: gradiente da cor dominante da capa escurecendo para
+  preto; a mesma cor tinge o cartão de letra e o miniplayer.
+- **Capa e cabeçalho**: capa grande quadrada com cantos arredondados
+  e sombra; topo com seta de minimizar, “Tocando agora” + fonte e
+  menu de mais opções; título negrito e artista cinza à esquerda,
+  coração à direita (verde preenchido quando curtida).
+- **Progresso e controles**: barra fina branca preenchida com
+  bolinha e tempos (atual/restante); aleatório/repetir menores em
+  cinza (verdes com ponto quando ativos), anterior/próxima médios e
+  play/pausa em círculo branco grande — ícones SVG desenhados no app,
+  sem emoji nem logo oficial.
+- **Ícones inferiores**: letra, compartilhar (compartilhamento
+  nativo do aparelho ou copiar link) e fila; cartão de letra
+  colorido com a cor da capa e linha atual em branco.
+- **Miniplayer**: flutuante, arredondado, tingido pela capa, com
+  progresso fino branco na base.
+- Adicionar/baixar, temporizador de sono e velocidade ficam no menu
+  de mais opções (…). Mantidos: sem prévia nunca, extensões como
+  fonte do áudio completo, gestos, fila com reordenar e diagnóstico
+  de erro por fonte.
+- Cache da interface atualizado para `musicas-shell-v3.0.0`.
+
 ## 2.9.0 — diagnóstico real, 5 extensões e reserva SoundCloud
 
 - **Cinco pré-instaladas**: além de Melzo — Spotify Pro, Melzo Upgrade

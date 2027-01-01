@@ -135,8 +135,17 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
 
 - **Busca**: servidor consulta as APIs públicas do Deezer e do iTunes,
   mescla e deduplica. Autopreenchimento enquanto digita.
-- **Player**: fila, anterior/próxima, aleatório, repetir, progresso,
-  volume, atalhos de teclado (espaço/setas) e Media Session.
+- **Player estilo Spotify atual**: fundo em gradiente da cor da capa
+  para preto, capa grande quadrada arredondada com sombra, título
+  negrito/artista cinza com coração à direita, progresso fino branco
+  com bolinha e tempos, controles nas proporções do Spotify
+  (aleatório/repetir menores com ponto verde quando ativos,
+  anterior/próxima médios, play em círculo branco grande), ícones
+  inferiores de letra/compartilhar/fila, cartão de letra colorido com
+  a cor da capa, miniplayer flutuante arredondado tingido pela capa
+  com progresso fino na base, fila, temporizador de sono, velocidade,
+  gestos (deslizar p/ baixo minimiza, lados trocam), atalhos de
+  teclado (espaço/setas) e Media Session. Sem prévia nunca.
 - **Extensões Myspoti**: as cinco principais são pré-instaladas na
   inicialização (disco temporário; remoção manual é respeitada); loja com
   diagnóstico/estado, teste rápido, desativar/remover e instalação
