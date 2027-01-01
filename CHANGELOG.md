@@ -1,3 +1,22 @@
+## 3.0.2 — bytes reais, cache novo na hora e player escuro opaco
+
+- **Reserva SoundCloud valida os bytes reais dos segmentos**:
+  além da soma dos `#EXTINF` (que pode mentir: dizer 2:48 com
+  segmentos de ~9s, caso “POP!” no celular), o servidor soma o
+  tamanho real de todos os segmentos HLS e estima a duração pelo
+  bitrate do preset; stream curto de verdade é rejeitado com o
+  motivo em KB/segundos, tenta o próximo candidato e, sem
+  candidato completo, erro claro sem tocar nada.
+- **Cache-busting forte**: assets com `?v=3.0.2` na URL, HTML e
+  service worker com `no-cache, no-store`, service worker novo
+  (rede primeiro, apaga todos os caches antigos, `skipWaiting` +
+  `clients.claim`, registro com `updateViaCache:'none'` e recarga
+  única ao trocar o controlador) — interface velha não fica presa
+  no celular depois de atualizar.
+- **Player opaco mesmo com capa clara**: cor da capa com teto de
+  luminância e gradiente escurecido para preto; nada de trás
+  aparece nem o topo fica claro.
+
 ## 3.0.1 — sem áudio curto disfarçado e player opaco
 
 - **Reserva SoundCloud valida a duração real**: soma os `#EXTINF`

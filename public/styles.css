@@ -102,7 +102,7 @@ h1{font-size:2rem;margin:.5rem 0 1rem}h2{margin:1.6rem 0 .7rem;font-size:1.35rem
 /* player expandido estilo Spotify atual */
 #playerOverlay{position:fixed;inset:0;z-index:40;overflow-y:auto;opacity:1;isolation:isolate;
   background-color:#000;
-  background-image:linear-gradient(180deg,rgb(var(--cover-rgb,58,58,58)) 0%,color-mix(in srgb,rgb(var(--cover-rgb,58,58,58)) 28%,#000) 52%,#000 82%);}
+  background-image:linear-gradient(180deg,color-mix(in srgb,rgb(var(--cover-rgb,58,58,58)) 62%,#000) 0%,color-mix(in srgb,rgb(var(--cover-rgb,58,58,58)) 24%,#000) 46%,#000 78%);}
 #playerOverlay[hidden]{display:none}
 #playerScroll{max-width:560px;margin:0 auto;
   padding:calc(.9rem + env(safe-area-inset-top)) 1.5rem calc(2rem + env(safe-area-inset-bottom));

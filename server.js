@@ -712,7 +712,15 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS });
       return res.end('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Página não encontrada</title><style>body{background:#121212;color:#fff;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}a{color:#1db954}</style></head><body><main><h1>🎧 Ops, essa página não existe</h1><p>A música que você procura não está aqui.</p><p><a href="/">Voltar para o início</a></p></main></body></html>');
     }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', ...SECURITY_HEADERS });
+    const ext = path.extname(full);
+    const versioned = url.searchParams.get('v') === VERSION;
+    // HTML e service worker NUNCA em cache; asset com ?v=versão é
+    // imutável; sem versão, revalida sempre (mata cache antigo).
+    const cacheControl = (ext === '.html' || file === '/sw.js')
+      ? 'no-cache, no-store, must-revalidate'
+      : versioned ? 'public, max-age=31536000, immutable' : 'no-cache, must-revalidate';
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': cacheControl, ...SECURITY_HEADERS });
     fs.createReadStream(full).pipe(res);
   } catch (err) {
     sendJson(res, 500, { error: String((err && err.message) || err) });

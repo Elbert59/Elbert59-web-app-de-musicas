@@ -428,6 +428,9 @@ function paintGradient(cover) {
       let r = 0, g = 0, b = 0, n = 0;
       for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
       r = Math.round(r / n); g = Math.round(g / n); b = Math.round(b / n);
+      // capa clara não pode clarear o player: teto de luminância
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum > 110) { const k = 110 / lum; r = Math.round(r * k); g = Math.round(g * k); b = Math.round(b * k); }
       // cor viva p/ cartão de letra; gradiente escurece p/ preto no CSS
       root.style.setProperty('--cover-rgb', r + ',' + g + ',' + b);
     } catch { /* capa sem CORS: mantém fundo padrão */ }
@@ -1331,4 +1334,11 @@ function updateOffline() { $('offlineBar').hidden = navigator.onLine; }
 window.addEventListener('online', updateOffline);
 window.addEventListener('offline', updateOffline);
 updateOffline(); renderDataSaver(); renderProfileBox(); renderHome(); initAuth();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloaded) return; swReloaded = true; location.reload();
+  });
+  navigator.serviceWorker.register('/sw.js?v=3.0.2', { updateViaCache: 'none' })
+    .then((reg) => reg.update()).catch(() => {});
+}
