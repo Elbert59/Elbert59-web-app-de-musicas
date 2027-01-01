@@ -502,30 +502,65 @@ function describeExtensionFailure(r) {
   return trace ? base + ' — ' + trace : base;
 }
 
+async function validateExtensionAudio(url, track) {
+  const expected = Number(track.durationSeconds) || 0;
+  if (expected <= 60 || !/^https?:\/\//.test(String(url || ''))) return null;
+  try {
+    const r = await fetch(url, { method: 'GET', headers: { Range: 'bytes=0-0',
+      'User-Agent': 'Mozilla/5.0 WebAppDeMusicas/3.0.3' }, signal: AbortSignal.timeout(12000) });
+    const total = Number(((r.headers.get('content-range') || '').match(/\/(\d+)\s*$/) || [])[1]) ||
+      Number(r.headers.get('content-length')) || 0;
+    try { await r.body.cancel(); } catch { /* ok */ }
+    if (total > 0 && total < expected * 6000)
+      return 'áudio curto rejeitado pelos bytes: ' + Math.round(total / 1024) +
+        ' KB para uma faixa de ' + Math.round(expected) + 's (prévia disfarçada, não toco)';
+  } catch { /* sem tamanho conhecido: trava do player barra */ }
+  return null;
+}
+
 async function resolveAudio(track, exclude) {
   await ensurePreinstalledExtensions('primeira reprodução');
   let exts = listExtensions().filter((e) => e.active);
   if (exclude && exts.length > 1) exts = exts.filter((e) => e.name !== exclude);
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  const attempts = [Object.assign({}, track, { title: cleanTitle }), track];
+  const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const titles = [...new Set([cleanTitle, track.title, plainTitle].filter(Boolean))];
+  const preferred = exts.filter((e) => /aster|soundcloud/i.test(e.name));
+  const others = exts.filter((e) => !preferred.includes(e));
+  // Ondas: Aster/SoundCloud primeiro (fontes que menos bloqueiam
+  // datacenter), depois todas, depois consultas alternativas.
+  const waves = [];
+  if (preferred.length) waves.push({ exts: preferred, title: titles[0] });
+  if (others.length) waves.push({ exts: others, title: titles[0] });
+  for (const title of titles.slice(1)) {
+    if (preferred.length) waves.push({ exts: preferred, title });
+    if (exts.length) waves.push({ exts, title });
+  }
   const diagByExtension = new Map();
-  for (const attempt of attempts) {
-    if (!exts.length) break;
-    const results = await Promise.all(exts.map(async (ext) => {
+  for (const wave of waves) {
+    const results = await Promise.all(wave.exts.map(async (ext) => {
       const r = await runExtension(ext.id, 'audio-source', {
-        id: track.id, title: attempt.title, artist: track.artist, artists: [track.artist],
+        id: track.id, title: wave.title, artist: track.artist, artists: [track.artist],
         album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
         cover: track.cover,
       });
       const url = r.ok && r.result && (r.result.url || r.result.streamUrl);
-      diagByExtension.set(ext.name, { extension: ext.name, ok: !!url,
-        error: url ? null : describeExtensionFailure(r),
-        http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
-      return url ? { ok: true, url, extension: ext.name, mimeType: r.result.mimeType || null } : null;
+      if (!url) {
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          error: describeExtensionFailure(r),
+          http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
+        return null;
+      }
+      const short = await validateExtensionAudio(url, track);
+      if (short) {
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false, error: short, http: [] });
+        return null;
+      }
+      diagByExtension.set(ext.name, { extension: ext.name, ok: true, error: null, http: [] });
+      return { ok: true, url, extension: ext.name, mimeType: r.result.mimeType || null };
     }));
     const winner = results.find(Boolean);
     if (winner) return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
-    if (cleanTitle === track.title) break;
   }
   if (!exts.length) diagByExtension.set('Extensões',
     { extension: 'Extensões', ok: false, error: 'nenhuma extensão ativa instalada', http: [] });

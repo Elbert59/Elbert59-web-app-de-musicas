@@ -1,3 +1,17 @@
+## 3.0.3 — busca de áudio completo mais insistente
+
+- **Aster/SoundCloud primeiro**: a resolução agora tenta em ondas —
+  Aster (NetEase/Qobuz) e SoundCloud antes das fontes que bloqueiam
+  datacenter, depois todas, depois consultas alternativas de título
+  (original e sem pontuação, com álbum).
+- **Validação de bytes também nas extensões**: áudio curto devolvido
+  por qualquer fonte é rejeitado pelo tamanho real e a busca segue
+  para a próxima fonte — prévia disfarçada nunca toca.
+- **Reserva SoundCloud com mais candidatos**: consultas alternativas
+  (artista+título, título+artista, sem pontuação, com álbum),
+  segunda página das consultas principais e até 25 candidatos
+  validados por duração/bytes até achar um completo.
+
 ## 3.0.2 — bytes reais, cache novo na hora e player escuro opaco
 
 - **Reserva SoundCloud valida os bytes reais dos segmentos**:
