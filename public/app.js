@@ -186,13 +186,20 @@ async function renderSearchEmpty() {
   });
 }
 let suggestTimer;
+let suggestRequestId = 0;
+let searchController = null;
+let searchRequestId = 0;
 $('searchInput').addEventListener('input', (e) => {
   clearTimeout(suggestTimer);
+  const requestId = ++suggestRequestId;
   const q = e.target.value.trim();
   if (q.length < 2) { $('suggestions').hidden = true; return; }
   suggestTimer = setTimeout(async () => {
-    const r = await fetch('/api/suggest?q=' + encodeURIComponent(q)).then((x) => x.json()).catch(() => ({}));
-    const box = $('suggestions'); box.innerHTML = '';
+    try {
+      const response = await fetch('/api/suggest?q=' + encodeURIComponent(q));
+      const r = await response.json();
+      if (requestId !== suggestRequestId || $('searchInput').value.trim() !== q) return;
+      const box = $('suggestions'); box.innerHTML = '';
     if (r.correction) {
       const p = document.createElement('p'); p.className = 'correction';
       p.innerHTML = 'Você quis dizer <b>' + esc(r.correction) + '</b>?';
@@ -204,8 +211,11 @@ $('searchInput').addEventListener('input', (e) => {
       if (item.kind === 'track') box.appendChild(trackRow(item, tracks, tracks.indexOf(item)));
       else box.appendChild(entityRow(item));
     });
-    box.hidden = !box.children.length;
-  }, 280);
+      box.hidden = !box.children.length;
+    } catch {
+      if (requestId === suggestRequestId) $('suggestions').hidden = true;
+    }
+  }, 320);
 });
 $('searchBtn').addEventListener('click', doSearch);
 $('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
@@ -219,19 +229,34 @@ $('voiceBtn').addEventListener('click', () => {
 async function doSearch() {
   const q = $('searchInput').value.trim();
   if (!q) return;
+  if (searchController) searchController.abort();
+  searchController = new AbortController();
+  const requestId = ++searchRequestId;
   $('suggestions').hidden = true;
   $('searchEmpty').hidden = true; $('searchResults').hidden = false;
   $('searchStatus').textContent = 'Buscando…';
-  $('results').innerHTML = ''; $('topResult').innerHTML = ''; $('correction').innerHTML = '';
+  $('searchStatus').classList.add('loading-status');
+  $('results').innerHTML = '<div class="search-loading" role="status"><span class="spinner"></span><span>Encontrando músicas, artistas e álbuns…</span></div>';
+  $('topResult').innerHTML = ''; $('correction').innerHTML = '';
   const searches = [q, ...store.get('searches', []).filter((x) => x !== q)].slice(0, 12);
   store.set('searches', searches);
   try {
-    const data = await fetch('/api/search?q=' + encodeURIComponent(q)).then((x) => x.json());
+    const response = await fetch('/api/search?q=' + encodeURIComponent(q), { signal: searchController.signal });
+    if (!response.ok) throw new Error('O servidor respondeu com erro (' + response.status + ').');
+    const data = await response.json();
+    if (requestId !== searchRequestId) return;
+    $('searchStatus').classList.remove('loading-status');
     searchState = { q, data, filter: 'all', shown: 25 };
     document.querySelectorAll('#filterRow .chip').forEach((c) => c.classList.toggle('active', c.dataset.filter === 'all'));
     renderResults();
     if (!dataSaver()) preResolve((data.tracks || []).slice(0, 3));
-  } catch (err) { $('searchStatus').textContent = 'Erro na busca: ' + err.message; }
+  } catch (err) {
+    if (err.name === 'AbortError' || requestId !== searchRequestId) return;
+    $('searchStatus').classList.remove('loading-status');
+    $('results').innerHTML = '<div class="search-message error-message"><strong>Não foi possível concluir a busca.</strong><p>' + esc(err.message) + '</p><button id="retrySearch" class="primary">Tentar novamente</button></div>';
+    $('retrySearch').addEventListener('click', doSearch);
+    $('searchStatus').textContent = 'Confira sua conexão e tente novamente.';
+  }
 }
 document.querySelectorAll('#filterRow .chip').forEach((c) => c.addEventListener('click', () => {
   searchState.filter = c.dataset.filter; searchState.shown = 25;
