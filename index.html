@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Web App de Músicas</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="loginScreen" hidden>
+  <main class="login-card">
+    <div class="login-logo"><span class="logo-dot">♪</span></div>
+    <h1>Web App de Músicas</h1>
+    <p class="login-sub">Adicione sua conta aqui mesmo, sem abrir outra guia — ou entre pelo Spotify nesta mesma guia e volte já com o perfil sincronizado.</p>
+    <form id="localAccountForm" class="local-account-form" novalidate>
+      <label for="accountName">Nome</label>
+      <input id="accountName" name="name" type="text" autocomplete="name" placeholder="Seu nome" maxlength="80">
+      <label for="accountEmail">E-mail</label>
+      <input id="accountEmail" name="email" type="email" autocomplete="email" inputmode="email" placeholder="voce@exemplo.com" maxlength="160">
+      <button id="addAccountBtn" class="spotify-login-btn" type="submit">Adicionar conta e entrar</button>
+    </form>
+    <div class="login-divider" aria-hidden="true"><span>ou</span></div>
+    <a id="spotifyLoginBtn" class="spotify-login-btn spotify-official-btn" href="/auth/spotify/login">Entrar no Spotify</a>
+    <p id="loginWaiting" class="login-waiting" role="status" aria-live="polite" hidden></p>
+    <button id="confirmedLoginBtn" class="confirmed-login-btn" hidden>Já entrei na minha conta</button>
+    <p class="muted login-note">A senha do Spotify nunca é pedida dentro do app, por segurança — ela só é digitada na página oficial do Spotify.</p>
+    <p id="loginError" class="login-error" role="alert" hidden></p>
+    <button id="guestBtn" class="guest-btn">Continuar sem conta</button>
+  </main>
+</div>
+<div id="app">
+  <aside id="sidebar">
+    <div class="logo"><span class="logo-dot">♪</span> Músicas</div>
+    <nav>
+      <button data-nav="home" class="nav active">⌂ Início</button>
+      <button data-nav="search" class="nav">⌕ Buscar</button>
+      <button data-nav="library" class="nav">▤ Biblioteca</button>
+      <button data-nav="extensions" class="nav">✚ Extensões</button>
+    </nav>
+    <div id="profileBox"></div>
+    <button id="dataSaverSide" class="ghost-btn"></button>
+  </aside>
+
+  <main id="main">
+    <div id="offlineBar" hidden>Você está offline — suas músicas baixadas continuam tocando.</div>
+
+    <section id="screen-home" class="screen active">
+      <h1 id="greeting">Bom dia</h1>
+      <div id="shortcutGrid" class="shortcut-grid"></div>
+      <h2>Em alta no Brasil</h2>
+      <div id="trendingRow" class="carousel"></div>
+      <h2>Feito para você</h2>
+      <div id="forYouRow" class="carousel"></div>
+      <h2>Recentes</h2>
+      <div id="recentList" class="list"></div>
+    </section>
+
+    <section id="screen-search" class="screen">
+      <h1>Buscar</h1>
+      <div class="search-wrap">
+        <div class="searchbar">
+          <input id="searchInput" type="search" placeholder="O que você quer ouvir?" autocomplete="off" aria-label="Buscar">
+          <button id="voiceBtn" class="icon-btn" title="Buscar por voz" aria-label="Buscar por voz">🎙</button>
+          <button id="searchBtn" class="primary">Buscar</button>
+        </div>
+        <div id="suggestions" class="suggestions" hidden></div>
+      </div>
+      <div id="searchEmpty">
+        <div id="recentSearches"></div>
+        <h2>Em alta no Brasil</h2>
+        <div id="trendingSearch" class="list"></div>
+        <h2>Navegar por tudo</h2>
+        <div id="categoryGrid" class="category-grid"></div>
+      </div>
+      <div id="searchResults" hidden>
+        <p id="correction" class="correction"></p>
+        <p id="searchStatus" class="muted"></p>
+        <div class="filter-row" id="filterRow">
+          <button data-filter="all" class="chip active">Tudo</button>
+          <button data-filter="tracks" class="chip">Músicas</button>
+          <button data-filter="albums" class="chip">Álbuns</button>
+          <button data-filter="artists" class="chip">Artistas</button>
+          <button data-filter="playlists" class="chip">Playlists</button>
+          <select id="sortSelect" aria-label="Ordenar">
+            <option value="popular">Mais populares</option>
+            <option value="new">Mais recentes</option>
+            <option value="old">Mais antigas</option>
+          </select>
+        </div>
+        <div id="topResult"></div>
+        <div id="results"></div>
+        <button id="showMore" class="ghost-btn" hidden>Mostrar mais</button>
+      </div>
+    </section>
+
+    <section id="screen-artist" class="screen">
+      <button class="back-btn" data-back>‹ Voltar</button>
+      <div id="artistHead"></div>
+      <h2>Populares</h2>
+      <div id="artistPopular" class="list"></div>
+      <h2>Discografia</h2>
+      <div id="artistAlbums" class="carousel"></div>
+    </section>
+
+    <section id="screen-album" class="screen">
+      <button class="back-btn" data-back>‹ Voltar</button>
+      <div id="albumHead"></div>
+      <div id="albumTracks" class="list"></div>
+    </section>
+
+    <section id="screen-library" class="screen">
+      <h1>Sua Biblioteca</h1>
+      <div id="profileCard"></div>
+      <div id="authActions" class="auth-actions"></div>
+      <div class="filter-row" id="libraryFilters">
+        <button data-lib="playlists" class="chip active">Playlists</button>
+        <button data-lib="artists" class="chip">Artistas</button>
+        <button data-lib="albums" class="chip">Álbuns</button>
+        <button data-lib="tracks" class="chip">Curtidas</button>
+        <button data-lib="saved" class="chip">Salvas aqui</button>
+      </div>
+      <div id="libraryList" class="list"></div>
+      <button id="dataSaverBtn" class="ghost-btn"></button>
+      <section class="sync-panel sync-ways" aria-label="Sincronização do perfil">
+        <h2>Sincronização</h2>
+        <p class="muted">Três caminhos, do mais completo ao mais simples. A última sincronização fica guardada neste aparelho como reserva.</p>
+        <div class="sync-path">
+          <div class="title">1. Oficial — autorização do Spotify</div>
+          <p id="officialSyncState" class="muted">Verificando se a sincronização oficial está ligada…</p>
+          <button id="syncProfileBtn" class="primary sync-profile-btn">Sincronizar com Spotify</button>
+          <p class="muted">Você autoriza uma vez na página oficial, na mesma guia, e volta já sincronizado. Depois, abrir a Biblioteca atualiza sozinho.</p>
+        </div>
+        <div class="sync-path">
+          <div class="title">2. Link do perfil público</div>
+          <p id="publicSyncState" class="muted">Sem login e sem configuração: traz nome, foto e playlists públicas. Artistas seguidos e curtidas privadas só vêm pelo caminho oficial.</p>
+          <div class="searchbar">
+            <input id="publicProfileUrl" type="url" inputmode="url" autocomplete="url"
+              placeholder="https://open.spotify.com/user/seu-usuario" aria-label="Link do perfil público do Spotify">
+            <button id="publicProfileBtn" class="primary">Sincronizar pelo link</button>
+          </div>
+        </div>
+        <div class="sync-path">
+          <div class="title">3. Reserva neste aparelho</div>
+          <p id="reserveSyncState" class="muted">Nenhuma sincronização guardada ainda.</p>
+          <button id="restoreReserveBtn" hidden>Restaurar reserva</button>
+        </div>
+      </section>
+      <p id="syncNotice" class="sync-notice" role="status" aria-live="polite" hidden></p>
+      <details id="advancedSync" class="advanced-sync">
+        <summary>Opções avançadas</summary>
+        <div id="syncPanel" class="sync-panel">
+          <h2>Reserva manual</h2>
+          <p class="muted">Normalmente você não precisa disto: o botão acima sincroniza sozinho, e um link de perfil (#perfil=…) importa automaticamente ao abrir. Use aqui só se pedirem o arquivo JSON.</p>
+          <div class="sync-path">
+            <div class="title">Importar arquivo do perfil</div>
+            <label class="file-btn" for="profileFile">Escolher arquivo JSON</label>
+            <input id="profileFile" type="file" accept=".json,application/json" hidden>
+          </div>
+          <div class="sync-path">
+            <div class="title">Colar da área de transferência</div>
+            <button id="pasteProfileBtn">Colar e sincronizar</button>
+          </div>
+          <div class="sync-path">
+            <div class="title">Colar manualmente</div>
+            <textarea id="profileJson" rows="5" placeholder='{"displayName":"Seu nome","items":[{"kind":"artist","spotifyId":"...","title":"David Guetta","subtitle":"Artista","url":"https://open.spotify.com/artist/..."}]}'></textarea>
+            <button id="importProfileBtn" class="primary">Importar perfil</button>
+          </div>
+          <p id="profileStatus" class="muted" role="status" aria-live="polite"></p>
+        </div>
+      </details>
+    </section>
+
+    <section id="screen-extensions" class="screen">
+      <h1>Extensões</h1>
+      <p class="muted">As extensões Myspoti fornecem o áudio completo. As principais já vêm pré-instaladas para o app tocar mesmo quando a hospedagem apaga o disco; você pode desativar ou remover qualquer uma. Instalações manuais continuam pedindo confirmação de permissões, e o código roda isolado no servidor, só nos hosts declarados.</p>
+      <div id="extensionBootstrap" class="state-panel" role="status" aria-live="polite"></div>
+      <h2>Loja de extensões</h2>
+      <div id="recommendedList" class="ext-grid"></div>
+      <h2>Instalar por link ou ZIP</h2>
+      <div class="searchbar">
+        <input id="extLink" type="url" placeholder="Link do repositório GitHub ou do ZIP">
+        <button id="extLinkBtn" class="primary">Ver permissões</button>
+      </div>
+      <label class="filelabel">Ou escolha um ZIP <input id="extZip" type="file" accept=".zip"></label>
+      <div id="extPreview"></div>
+      <h2>Instaladas</h2>
+      <div id="installedList" class="list"></div>
+    </section>
+  </main>
+
+  <nav id="bottomnav">
+    <button data-nav="home" class="nav active">⌂<span>Início</span></button>
+    <button data-nav="search" class="nav">⌕<span>Buscar</span></button>
+    <button data-nav="library" class="nav">▤<span>Biblioteca</span></button>
+  </nav>
+
+  <div id="miniplayer" hidden>
+    <div id="miniProgress"><div id="miniProgressFill"></div></div>
+    <img id="miniCover" alt="">
+    <div class="mini-meta">
+      <div id="miniTitle"></div>
+      <div id="miniArtist" class="muted"></div>
+    </div>
+    <button id="miniPlay" class="mini-play" aria-label="Tocar ou pausar">▶</button>
+    <button id="miniNext" aria-label="Próxima">⏭</button>
+  </div>
+
+  <div id="playerOverlay" hidden>
+    <div id="playerScroll">
+      <div class="player-top">
+        <button id="playerClose" aria-label="Minimizar">⌄</button>
+        <div id="playerSource" class="source-badge"></div>
+        <button id="playerQueueBtn" aria-label="Fila">☰</button>
+      </div>
+      <img id="playerCover" alt="">
+      <div id="playerTitle"></div>
+      <div id="playerArtist" class="muted"></div>
+      <div class="player-actions">
+        <button id="likeBtn" aria-label="Curtir">♡</button>
+        <button id="addBtn" aria-label="Adicionar à biblioteca">＋</button>
+        <button id="downloadBtn" aria-label="Baixar para offline">↓</button>
+        <span id="downloadBadge" class="badge" hidden>Baixada</span>
+        <button id="lyricsBtn" aria-label="Letra">🎤</button>
+      </div>
+      <div id="playerState"></div>
+      <div class="progress-wrap">
+        <input id="progress" type="range" min="0" max="1000" value="0" aria-label="Progresso">
+        <div class="times"><span id="timeNow">0:00</span><span id="timeLeft">-0:00</span></div>
+      </div>
+      <div class="controls">
+        <button id="shuffleBtn" aria-label="Aleatório">⇄</button>
+        <button id="prevBtn" aria-label="Anterior">⏮</button>
+        <button id="playBtn" class="play-big" aria-label="Tocar ou pausar">▶</button>
+        <button id="nextBtn" aria-label="Próxima">⏭</button>
+        <button id="repeatBtn" aria-label="Repetir">↻</button>
+      </div>
+      <div class="volume-row" aria-label="Controle de volume">
+        <button id="muteBtn" type="button" aria-label="Silenciar">🔊</button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="Volume">
+        <span id="volumeValue" class="muted">80%</span>
+      </div>
+      <div class="chips-row" id="sleepRow">
+        <span class="muted">☾ Dormir</span>
+        <button data-sleep="5" class="chip">5 min</button>
+        <button data-sleep="10" class="chip">10 min</button>
+        <button data-sleep="15" class="chip">15 min</button>
+        <button data-sleep="30" class="chip">30 min</button>
+      </div>
+      <div class="chips-row" id="speedRow">
+        <span class="muted">Velocidade</span>
+        <button data-speed="0.75" class="chip">0.75×</button>
+        <button data-speed="1" class="chip active">1×</button>
+        <button data-speed="1.25" class="chip">1.25×</button>
+        <button data-speed="1.5" class="chip">1.5×</button>
+        <button data-speed="2" class="chip">2×</button>
+      </div>
+      <div id="lyricsBox" hidden></div>
+      <div id="queueBox" hidden>
+        <h2>Fila</h2>
+        <div id="queueList" class="list"></div>
+      </div>
+    </div>
+    <audio id="audio" preload="auto"></audio>
+  </div>
+</div>
+<script src="/profile-sync.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

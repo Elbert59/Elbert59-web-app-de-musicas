@@ -1,0 +1,21 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# No painel do Render: New -> Blueprint -> conecte este repositório.
+services:
+  - type: web
+    name: web-app-de-musicas
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: EXTENSION_TIMEOUT_MS
+        value: "25000"
+      - key: SESSION_SECRET
+        generateValue: true
+    # PORT e HOST: o Render define PORT; o servidor escuta em 0.0.0.0.
+    # Disco temporário no plano free: extensões instaladas (data/)
+    # somem a cada deploy/reinício. Para persistir, adicione um Disk
+    # (plano pago) montado em /opt/render/project/src/data.

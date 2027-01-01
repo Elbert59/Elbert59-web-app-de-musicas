@@ -1,0 +1,12 @@
+# Railway/Nixpacks: Node 20, sem build, sobe com npm start.
+# curl é necessário para o executor isolado de extensões.
+providers = ["node"]
+
+[phases.setup]
+nixPkgs = ["nodejs_20", "curl"]
+
+[phases.install]
+cmds = ["npm install --omit=dev"]
+
+[start]
+cmd = "npm start"

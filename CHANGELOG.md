@@ -1,0 +1,198 @@
+## 2.10.0 — player aprimorado e perfil Spotify mais completo
+
+- Player com controle de volume, silenciar/restaurar e persistência local da preferência.
+- Barra de progresso com pré-visualização dos tempos durante a busca e atualização ao soltar o controle.
+- Estados de carregamento e erro de áudio mais claros, com ação de tentar novamente.
+- Integração Media Session ampliada para comandos de reprodução, faixa anterior/próxima e busca de posição, quando suportados pelo navegador/dispositivo.
+- Sincronização oficial do Spotify agora preserva ID da conta, e-mail, link do perfil, seguidores, país, assinatura e foto, além dos itens da biblioteca.
+- Link para abrir o perfil oficial exibido no cartão de conta quando fornecido pela API.
+
+## 2.9.0 — diagnóstico real, 5 extensões e reserva SoundCloud
+
+- **Cinco pré-instaladas**: além de Melzo — Spotify Pro, Melzo Upgrade
+  e Melzo — JioSaavn, agora **Aster** (NetEase/Qobuz) e **SoundCloud**
+  também são pré-instaladas. Numa atualização sobre a instalação
+  antiga de 3, as duas novas entram sozinhas; remoção manual continua
+  respeitada. Fontes diferentes porque YouTube Music/JioSaavn podem
+  bloquear IP de datacenter (Render).
+- **Executor completo**: a superfície Myspoti ganhou `on`, `settings`,
+  `storage` (get/set/remove), `query`, `http.all`, `work`, `page`,
+  `notify`, `debug`, `locale`, `features` e `extension`. Sem isso,
+  Aster e SoundCloud quebravam na carga
+  (`myspoti.on is not a function`) e nunca resolviam — era um dos
+  motivos reais de “não encontrou” para tudo.
+- **Diagnóstico detalhado**: o executor registra cada pedido de rede
+  da extensão (host, status HTTP, erro de conexão e sinais de
+  captcha/login/região/limite). Quando uma música não resolve, a tela
+  mostra o motivo real por fonte — ex.: `music.youtube.com HTTP 403`
+  — em vez de só “não encontrou”. Sem despejar corpo de resposta.
+- **Reserva interna SoundCloud público**: se todas as extensões
+  falharem, o servidor busca no SoundCloud público e toca o áudio
+  completo dentro do player do app, sem abrir site externo. Prévia
+  de 30s (`SNIP`/`snipped`), remix/versão alterada e duração que não
+  casa são rejeitados; stream criptografado (DRM) não é contornado e
+  vira motivo no diagnóstico. HLS aberto é remontado pelo servidor
+  para tocar no Android; o link de remontagem é assinado e expira.
+- Cache da interface atualizado para `musicas-shell-v2.10.0`.
+
+## 2.8.0 — sincronização completa: oficial + link público + reserva
+
+- **Oficial**: botão **Sincronizar com Spotify** com OAuth PKCE na
+  mesma guia quando configurado, retorno já sincronizado e
+  sincronização automática ao abrir a Biblioteca se já autorizado
+  (no máximo uma vez por minuto). `/configurar-sincronizacao` guia a
+  configuração única em 3 passos e detecta se já está configurado.
+- **Link público**: campo na Biblioteca para colar
+  `open.spotify.com/user/<id>`; o servidor busca nome, foto e
+  playlists públicas via oEmbed/página pública, sem login, importa
+  sem duplicar e mostra erro legível se o perfil for
+  privado/inexistente. Nova rota `POST /api/profile/public` e módulo
+  `lib/public-profile.js` (só hosts oficiais do Spotify).
+- **Reserva**: a última sincronização fica persistida no aparelho com
+  data, origem (oficial/link público/link) e contadores, restaurada
+  automaticamente se o perfil ativo sumir e nunca apagada por
+  reinício da hospedagem; botão **Restaurar reserva** na Biblioteca.
+- Biblioteca mostra os três caminhos com o estado de cada um; cartão
+  de perfil indica data e origem da sincronização.
+- Cache da interface atualizado para `musicas-shell-v2.8.0`.
+
+## 2.7.0 — extensões principais pré-instaladas
+
+- Corrige o app público sem extensões após deploy/reinício em
+  hospedagem com disco temporário: se `data/extensions` estiver vazio,
+  o servidor pré-instala automaticamente, em segundo plano e com log
+  claro, **Melzo — Spotify Pro**, **Melzo Upgrade** e
+  **Melzo — JioSaavn** a partir dos repositórios já catalogados.
+- Se a rede falhar, o app não trava: o estado fica no diagnóstico da
+  loja e abrir a loja de novo tenta completar as que faltam. A primeira
+  reprodução também aguarda a pré-instalação em andamento.
+- Loja mostra aviso de pré-instalação, estado de cada extensão
+  principal, ganchos/hosts das instaladas e botão **Testar** rápido
+  (status quando houver; senão resolve uma música conhecida).
+- Pré-instaladas podem ser desativadas/removidas; instalações manuais
+  futuras continuam exigindo confirmação de permissões antes de rodar.
+  `PREINSTALL_EXTENSIONS=0` desliga o comportamento.
+- Cache da interface atualizado para `musicas-shell-v2.7.0`.
+
+## 2.6.1 — correção do link de perfil compactado
+
+- Corrigido o erro **“Failed to fetch”** ao abrir link
+  `#perfil=gz.…` no navegador: a descompressão não usa mais
+  `fetch`, `Blob.stream()` nem `new Response(stream)`; agora lê o
+  `DecompressionStream('gzip')` manualmente a partir dos bytes
+  base64url, com reserva para link sem gzip e erro legível em
+  português se o link estiver cortado ou inválido.
+- Cache da interface atualizado para `musicas-shell-v2.6.1`.
+
+## 2.6.0 — sincronização sem trabalho de JSON
+
+- **Link de perfil automático**: abrir o app com
+  `#perfil=<base64url do JSON {displayName, items}>` ou
+  `#perfil=gz.<base64url gzip>` importa sozinho sem duplicar, mostra
+  “Sincronizado ✓” com contadores e limpa o hash da URL.
+- **Botão principal Sincronizar com Spotify** na Biblioteca: usa a
+  autorização oficial na mesma guia quando configurado e volta já
+  sincronizado; sem configuração, aponta para a página de
+  configuração única.
+- **Página `/configurar-sincronizacao`**: explica em 3 passos a
+  configuração única do dono para sincronização automática de verdade,
+  com o Redirect URI exato do endereço atual.
+- Painel JSON manual vira apenas reserva recolhida em
+  **Opções avançadas**, fora da vista principal.
+- Cache da interface atualizado para `musicas-shell-v2.6.0`.
+
+## 2.5.0 — conta rápida na mesma guia
+
+- Tela rápida de adicionar conta dentro do próprio app, estilo
+  Spotify: nome e e-mail (nunca senha), **Adicionar conta e entrar**
+  cria o perfil local, sincroniza a biblioteca do aparelho e passa
+  direto para o app; Biblioteca mostra a conta com **Sincronizar** e
+  **Sair**.
+- **Entrar no Spotify** na mesma guia, sem nova aba: com
+  `SPOTIFY_CLIENT_ID` configurado, fluxo oficial de autorização e
+  retorno automático já com perfil sincronizado; sem configuração,
+  mesma guia para a página oficial de login e liberação automática
+  ao voltar.
+- Frase de segurança na tela: a senha do Spotify nunca é pedida
+  dentro do app.
+- Cache da interface atualizado para `musicas-shell-v2.5.0`.
+
+## 2.4.0 — sincronização do perfil na Biblioteca
+
+- Botão **Sincronizar dados do Spotify** na Biblioteca abre painel claro
+  com três caminhos, sem Client ID na tela principal: importar o
+  arquivo JSON do perfil, colar da área de transferência com um toque
+  ou colar manualmente.
+- Validação do formato
+  `{displayName, items:[{kind, spotifyId, title, subtitle, url}]}` com
+  erro legível em português quando algo está errado; importação mescla
+  sem duplicar e mostra contadores e data/hora da sincronização.
+- O painel explica em uma frase que a página de login sozinha não
+  libera a leitura dos dados, por segurança do Spotify, por isso a
+  sincronização usa o arquivo de perfil.
+- Cache da interface atualizado para `musicas-shell-v2.4.0`.
+
+## 2.3.0 — login libera ao voltar, sem clique extra
+
+- Sem Client ID: **Entrar no Spotify** abre a página oficial em nova
+  aba e arma a espera; ao voltar para a aba do app
+  (`visibilitychange`/`focus`/`pageshow`), mostra brevemente
+  “Verificando seu login…” e libera automaticamente para a Biblioteca,
+  gravando a confirmação no aparelho.
+- Retorno em menos de 3 segundos mostra aviso gentil para tentar de
+  novo e revela **Já entrei na minha conta** apenas como reserva
+  discreta. Continuar sem conta e Desfazer mantidos.
+- A tela explica em uma frase que, por segurança, o Spotify não deixa
+  o app ler a sessão, por isso a liberação acontece ao voltar.
+- Cache da interface atualizado para entregar a nova lógica.
+
+## 2.2.0 — login simples, só página oficial
+
+- Nada de Client ID nem configuração: **Entrar no Spotify** abre apenas
+  a página oficial de login em nova aba; a senha fica só no Spotify.
+- **Já entrei na minha conta** grava a confirmação no aparelho, libera
+  e passa para a Biblioteca; Continuar sem conta e Desfazer na
+  Biblioteca. Conta confirmada aparece no cartão de perfil e os dados
+  do perfil entram colando o JSON, sem promessa de leitura automática
+  sem autorização.
+- Removidos da interface pedidos/avisos de configuração; sincronização
+  do servidor vira caminho opcional invisível.
+
+## 2.1.0 — página de login do Spotify
+
+- Tela de entrada estilo Spotify: primeiro o login oficial, em seguida
+  perfil, playlists, artistas seguidos, álbuns e curtidas entram na
+  Biblioteca sem duplicar; Continuar sem conta, Sincronizar de novo e Sair.
+- Servidor: OAuth Authorization Code com PKCE (sem client secret),
+  `SPOTIFY_CLIENT_ID`/`SPOTIFY_REDIRECT_URI` do ambiente, sessão em
+  cookie httpOnly assinado, tokens só na memória do servidor.
+- Sem configuração, a tela mostra o passo que falta com link oficial e
+  mantém a importação por JSON como reserva.
+
+## 2.0.0 — igual ao app do Muse
+
+- Interface reconstruída no padrão do app: início limpo com saudação, grade de atalhos e carrosséis; busca com autopreenchimento, você quis dizer, recentes, em alta, resultado principal, filtros, ordenação e Mostrar mais; página do artista e do álbum; player em tela cheia com gradiente da capa, fila, temporizador, velocidade e gestos; miniplayer flutuante; biblioteca com perfil e economia de dados.
+- Servidor: /api/search completo (músicas/álbuns/artistas/playlists/correção), /api/trending, /api/artist, /api/album, /api/lyrics. Sem prévia nunca.
+
+# Changelog
+
+## 1.1.0 — pronto para publicar
+- Deploy em um clique: `render.yaml` (Render Blueprint, plano free,
+  health check em `/api/health`), `Procfile`, `railway.json` e
+  `nixpacks.toml` (Railway, com `curl` para o executor de extensões).
+- CI no GitHub Actions: `node --check` em todos os JS e teste de
+  fumaça subindo o servidor (`/api/health`, `/api/search`, home).
+- Servidor escuta em `0.0.0.0` na `PORT` do ambiente.
+- Cabeçalhos de segurança (CSP, nosniff, frame, referrer, permissions).
+- Página 404 amigável em português.
+- `/api/health` informa a versão.
+
+## 1.0.0 — primeira versão
+- Interface escura estilo Spotify responsiva (Início/Buscar/Biblioteca/Extensões).
+- Busca de catálogo Deezer + Apple Music com autopreenchimento.
+- Player completo: fila, aleatório, repetir, progresso, volume,
+  teclado e Media Session.
+- Extensões Myspoti: loja de recomendadas, instalação por link/ZIP com
+  confirmação de permissões, execução isolada no servidor só nos hosts
+  declarados, resolução de áudio completo em corrida paralela, sem prévia.
+- Biblioteca/perfil no navegador e offline básico (service worker).

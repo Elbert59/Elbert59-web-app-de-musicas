@@ -1,0 +1,725 @@
+'use strict';
+/*
+ * Web App de Músicas — servidor Node sem dependências.
+ * - Serve a interface (public/)
+ * - Busca de catálogo: Deezer + iTunes (APIs públicas, sem chave)
+ * - Extensões Myspoti: registro com confirmação, execução isolada
+ *   em processo filho (lib/runner.js), só hosts declarados, sem cookies.
+ * - Resolução de áudio completo em corrida paralela. Sem prévia.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const { unzip } = require('./lib/zip');
+const { createSpotifyAuth } = require('./lib/spotify');
+const { fetchPublicProfile } = require('./lib/public-profile');
+const { resolveSoundCloud, streamSoundCloudHls } = require('./lib/soundcloud');
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
+const VERSION = require('./package.json').version;
+const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
+const PREINSTALL_EXTENSIONS = !/^(0|false|off|nao|não)$/i.test(String(process.env.PREINSTALL_EXTENSIONS || '1').trim());
+const ROOT = __dirname;
+const PUBLIC = path.join(ROOT, 'public');
+const DATA = path.join(ROOT, 'data');
+const EXT_DIR = path.join(DATA, 'extensions');
+fs.mkdirSync(EXT_DIR, { recursive: true });
+
+const RECOMMENDED = [
+  { slug: 'melzo-jiosaavn', name: 'Melzo — JioSaavn', blurb: 'Toca e baixa pelo JioSaavn, AAC até 320 kbps.', repo: 'https://github.com/prakha194/Melzo-JioSaavn-Extension' },
+  { slug: 'melzo-spotify-pro', name: 'Melzo — Spotify Pro', blurb: 'Áudio completo do YouTube Music casando título, artista e duração.', repo: 'https://github.com/prakha194/Melzo-Extension' },
+  { slug: 'melzo-upgrade', name: 'Melzo Upgrade', blurb: 'Versão atualizada do Melzo: áudio e downloads do YouTube Music.', repo: 'https://github.com/prakha194/melzo--upgrade' },
+  { slug: 'aster', name: 'Aster', blurb: 'NetEase e Qobuz, FLAC hi-res quando houver, letras sincronizadas.', repo: 'https://github.com/1llusionxD28/hi-res-lossless' },
+  { slug: 'stream-bridge', name: 'Stream Bridge', blurb: 'Ponte para add-ons Eclipse configurados nas opções dela.', repo: 'https://github.com/frasersimpson126/Stream-Bridge' },
+  { slug: 'nullbeat', name: 'NullBeat', blurb: 'Toca e baixa pelo seu add-on NullBeat do Eclipse.', repo: 'https://github.com/frasersimpson126/nullbeat' },
+  { slug: 'soundcloud', name: 'SoundCloud', blurb: 'Áudio completo do SoundCloud quando há casamento próximo.', repo: 'https://github.com/y1ad/myspoti-soundcloud' },
+];
+// Em hospedagem com disco temporário, data/extensions some a cada
+// deploy/reinício. Estas cinco voltam sozinhas na inicialização.
+// Aster (NetEase/Qobuz) e SoundCloud entram porque YouTube Music e
+// JioSaavn costumam bloquear IP de datacenter (Render): são fontes
+// diferentes para a corrida não depender de um serviço só.
+const PREINSTALLED_SLUGS = ['melzo-spotify-pro', 'melzo-upgrade', 'aster', 'soundcloud', 'melzo-jiosaavn'];
+
+// ---------- utilidades ----------
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; worker-src 'self'; frame-ancestors 'self'",
+};
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+  res.end(body);
+}
+function readBody(req, limit = 8 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = []; let size = 0;
+    req.on('data', (c) => { size += c.length; if (size > limit) reject(new Error('Corpo muito grande')); else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+async function readJson(req) { return JSON.parse((await readBody(req)).toString('utf8') || '{}'); }
+const spotifyAuth = createSpotifyAuth({ sendJson, securityHeaders: SECURITY_HEADERS });
+function sameOrigin(req) {
+  const origin = req.headers.origin || req.headers.referer;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+async function fetchJson(url) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'WebAppDeMusicas/1.0' }, signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\s*\(feat\..*?\)|\s*\[.*?\]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// ---------- catálogo ----------
+function itunesTrack(d) {
+  return { id: 'itunes:' + d.trackId, kind: 'track', title: d.trackName, artist: d.artistName,
+    artistId: d.artistId ? 'itunes-artist:' + d.artistId : null,
+    album: d.collectionName, albumId: d.collectionId ? 'itunes-album:' + d.collectionId : null,
+    cover: (d.artworkUrl100 || '').replace('100x100', '600x600'),
+    durationSeconds: d.trackTimeMillis ? Math.round(d.trackTimeMillis / 1000) : null,
+    year: d.releaseDate ? d.releaseDate.slice(0, 4) : null, source: 'Apple Music' };
+}
+async function searchCatalog(q) {
+  const enc = encodeURIComponent(q);
+  const [deezer, itunes, dzArtist, dzAlbum, dzPlaylist, itArtist, itAlbum] = await Promise.allSettled([
+    fetchJson('https://api.deezer.com/search?q=' + enc + '&limit=100'),
+    fetchJson('https://itunes.apple.com/search?term=' + enc + '&media=music&entity=song&limit=100&country=BR'),
+    fetchJson('https://api.deezer.com/search/artist?q=' + enc + '&limit=20'),
+    fetchJson('https://api.deezer.com/search/album?q=' + enc + '&limit=30'),
+    fetchJson('https://api.deezer.com/search/playlist?q=' + enc + '&limit=20'),
+    fetchJson('https://itunes.apple.com/search?term=' + enc + '&media=music&entity=musicArtist&limit=20&country=BR'),
+    fetchJson('https://itunes.apple.com/search?term=' + enc + '&media=music&entity=album&limit=30&country=BR'),
+  ]);
+  const tracks = []; const seen = new Set();
+  const push = (t) => {
+    const key = norm(t.title) + '|' + norm(t.artist);
+    if (!t.title || seen.has(key)) return;
+    seen.add(key); tracks.push(t);
+  };
+  if (itunes.status === 'fulfilled') for (const d of itunes.value.results || []) push(itunesTrack(d));
+  if (deezer.status === 'fulfilled') for (const d of deezer.value.data || []) push({
+    id: 'deezer:' + d.id, kind: 'track', title: d.title, artist: d.artist && d.artist.name,
+    artistId: d.artist ? 'deezer-artist:' + d.artist.id : null,
+    album: d.album && d.album.title, albumId: d.album ? 'deezer-album:' + d.album.id : null,
+    cover: d.album && (d.album.cover_big || d.album.cover_medium),
+    durationSeconds: d.duration || null, rank: d.rank || 0, source: 'Deezer',
+  });
+  const artists = []; const seenA = new Set();
+  const pushA = (a) => { const k = norm(a.title); if (!a.title || seenA.has(k)) return; seenA.add(k); artists.push(a); };
+  if (itArtist.status === 'fulfilled') for (const d of itArtist.value.results || []) pushA({
+    id: 'itunes-artist:' + d.artistId, kind: 'artist', title: d.artistName,
+    subtitle: d.primaryGenreName || 'Artista', cover: null, source: 'Apple Music' });
+  if (dzArtist.status === 'fulfilled') for (const d of dzArtist.value.data || []) pushA({
+    id: 'deezer-artist:' + d.id, kind: 'artist', title: d.name,
+    subtitle: d.nb_fan ? d.nb_fan.toLocaleString('pt-BR') + ' fãs' : 'Artista',
+    cover: d.picture_big || d.picture_medium, source: 'Deezer' });
+  // capa do artista a partir de uma música dele, quando faltar
+  for (const a of artists) if (!a.cover) {
+    const t = tracks.find((x) => norm(x.artist) === norm(a.title));
+    if (t) a.cover = t.cover;
+  }
+  const albums = []; const seenAl = new Set();
+  const pushAl = (a) => { const k = norm(a.title) + '|' + norm(a.artist); if (!a.title || seenAl.has(k)) return; seenAl.add(k); albums.push(a); };
+  if (itAlbum.status === 'fulfilled') for (const d of itAlbum.value.results || []) pushAl({
+    id: 'itunes-album:' + d.collectionId, kind: 'album', title: d.collectionName, artist: d.artistName,
+    cover: (d.artworkUrl100 || '').replace('100x100', '600x600'),
+    year: d.releaseDate ? d.releaseDate.slice(0, 4) : null, trackCount: d.trackCount || null, source: 'Apple Music' });
+  if (dzAlbum.status === 'fulfilled') for (const d of dzAlbum.value.data || []) pushAl({
+    id: 'deezer-album:' + d.id, kind: 'album', title: d.title, artist: d.artist && d.artist.name,
+    cover: d.cover_big || d.cover_medium, trackCount: d.nb_tracks || null, source: 'Deezer' });
+  const playlists = [];
+  if (dzPlaylist.status === 'fulfilled') for (const d of dzPlaylist.value.data || []) playlists.push({
+    id: 'deezer-playlist:' + d.id, kind: 'playlist', title: d.title,
+    subtitle: (d.nb_tracks ? d.nb_tracks + ' músicas' : 'Playlist'), cover: d.picture_big || d.picture_medium, source: 'Deezer' });
+  // você quis dizer: artista mais parecido quando a busca não casa exato
+  let correction = null;
+  const nq = norm(q);
+  const exact = artists.some((a) => norm(a.title) === nq) || tracks.some((t) => norm(t.title) === nq);
+  if (!exact && artists.length) {
+    const cand = artists[0].title;
+    if (norm(cand) !== nq && similarity(nq, norm(cand)) > 0.45) correction = cand;
+  }
+  const top = artists.length && (norm(artists[0].title) === nq || correction === artists[0].title)
+    ? artists[0] : (tracks[0] || artists[0] || null);
+  return { tracks, artists, albums, playlists, correction, top };
+}
+function similarity(a, b) {
+  const A = new Set(a.split(' ')); const B = new Set(b.split(' '));
+  let inter = 0; for (const x of A) if (B.has(x)) inter++;
+  const lev = (x, y) => { const m = x.length, n = y.length; const d = Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);
+    for (let j=0;j<=n;j++) d[0][j]=j;
+    for (let i=1;i<=m;i++) for (let j=1;j<=n;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(x[i-1]===y[j-1]?0:1));
+    return 1 - d[m][n] / Math.max(m, n, 1); };
+  return Math.max(inter / Math.max(A.size, B.size, 1), lev(a.replace(/ /g,''), b.replace(/ /g,'')));
+}
+async function trendingBrazil() {
+  try {
+    const d = await fetchJson('https://rss.applemarketingtools.com/api/v2/br/music/most-played/25/songs.json');
+    return (d.feed.results || []).map((x) => ({
+      id: 'itunes:' + x.id, kind: 'track', title: x.name, artist: x.artistName,
+      artistId: x.artistId ? 'itunes-artist:' + x.artistId : null,
+      cover: (x.artworkUrl100 || '').replace('100x100', '600x600'),
+      year: x.releaseDate ? x.releaseDate.slice(0, 4) : null, source: 'Apple Music Brasil' }));
+  } catch { return (await searchCatalog('top brasil')).tracks.slice(0, 25); }
+}
+async function artistPage(id, name) {
+  const q = name || '';
+  const [search, lookup] = await Promise.allSettled([
+    q ? searchCatalog(q) : Promise.resolve({ tracks: [], albums: [] }),
+    id && id.startsWith('itunes-artist:')
+      ? fetchJson('https://itunes.apple.com/lookup?id=' + id.split(':')[1] + '&entity=album&limit=50&country=BR')
+      : Promise.reject(new Error('sem lookup')),
+  ]);
+  const base = search.status === 'fulfilled' ? search.value : { tracks: [], albums: [] };
+  let albums = base.albums || [];
+  if (lookup.status === 'fulfilled') {
+    const seen = new Set(albums.map((a) => norm(a.title)));
+    for (const d of lookup.value.results || []) {
+      if (d.wrapperType !== 'collection' || seen.has(norm(d.collectionName))) continue;
+      albums.push({ id: 'itunes-album:' + d.collectionId, kind: 'album', title: d.collectionName,
+        artist: d.artistName, cover: (d.artworkUrl100 || '').replace('100x100', '600x600'),
+        year: d.releaseDate ? d.releaseDate.slice(0, 4) : null, trackCount: d.trackCount || null, source: 'Apple Music' });
+    }
+  }
+  const popular = (base.tracks || []).filter((t) => !q || norm(t.artist).includes(norm(q)) || norm(q).includes(norm(t.artist))).slice(0, 10);
+  return { artist: { id, title: q, cover: popular[0] && popular[0].cover }, popular: popular.length ? popular : (base.tracks || []).slice(0, 10), albums };
+}
+async function albumTracks(id, title, artist) {
+  if (id && id.startsWith('itunes-album:')) {
+    const d = await fetchJson('https://itunes.apple.com/lookup?id=' + id.split(':')[1] + '&entity=song&limit=200&country=BR');
+    const tracks = (d.results || []).filter((x) => x.wrapperType === 'track').map(itunesTrack);
+    if (tracks.length) return { album: { id, title: title || tracks[0].album, artist: artist || tracks[0].artist, cover: tracks[0].cover }, tracks };
+  }
+  if (id && id.startsWith('deezer-album:')) {
+    try {
+      const d = await fetchJson('https://api.deezer.com/album/' + id.split(':')[1]);
+      const tracks = ((d.tracks && d.tracks.data) || []).map((x) => ({
+        id: 'deezer:' + x.id, kind: 'track', title: x.title, artist: x.artist && x.artist.name,
+        album: d.title, cover: d.cover_big || d.cover_medium, durationSeconds: x.duration || null, source: 'Deezer' }));
+      if (tracks.length) return { album: { id, title: d.title, artist: d.artist && d.artist.name, cover: d.cover_big }, tracks };
+    } catch { /* cai para busca */ }
+  }
+  const r = await searchCatalog([artist, title].filter(Boolean).join(' '));
+  const tracks = r.tracks.filter((t) => norm(t.album) === norm(title));
+  return { album: { id, title, artist, cover: tracks[0] && tracks[0].cover }, tracks: tracks.length ? tracks : r.tracks.slice(0, 20) };
+}
+
+// ---------- extensões ----------
+function hookNames(manifest) {
+  const names = new Set();
+  const add = (value) => {
+    if (!value) return;
+    const name = String(value).trim()
+      .replace(/^audio\.source$/, 'audio-source')
+      .replace(/^download\.source$/, 'download-source');
+    if (name && name !== 'network' && name !== 'notify') names.add(name);
+  };
+  const raw = manifest.hooks || manifest.provides || [];
+  if (Array.isArray(raw)) raw.forEach((h) => add(typeof h === 'string' ? h : h && (h.name || h.hook || h.id)));
+  else Object.keys(raw || {}).forEach(add);
+  // Formato Myspoti atual: actions: [{name: "audio.source"}, {name:"network", hosts:[...]}]
+  if (Array.isArray(manifest.actions)) manifest.actions.forEach((a) => add(a && a.name));
+  return [...names];
+}
+function declaredHosts(manifest) {
+  const hosts = new Set();
+  const addAll = (list) => { if (Array.isArray(list)) list.forEach((h) => hosts.add(String(h))); };
+  addAll(manifest.hosts);
+  addAll(manifest.permissions && manifest.permissions.hosts);
+  addAll(manifest.network && manifest.network.hosts);
+  if (Array.isArray(manifest.actions)) manifest.actions.forEach((a) => addAll(a && a.hosts));
+  return [...hosts];
+}
+function listExtensions() {
+  if (!fs.existsSync(EXT_DIR)) return [];
+  return fs.readdirSync(EXT_DIR).map((id) => {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(EXT_DIR, id, 'manifest.json'), 'utf8'));
+      const meta = JSON.parse(fs.readFileSync(path.join(EXT_DIR, id, 'meta.json'), 'utf8'));
+      return { id, name: manifest.name || id, version: manifest.version || '', author: manifest.author || '',
+        description: manifest.description || '', active: meta.active !== false, priority: meta.priority || 99,
+        preinstalled: !!meta.preinstalled, sourceSlug: meta.sourceSlug || '', sourceRef: meta.sourceRef || '',
+        installedAt: meta.installedAt || null, hooks: hookNames(manifest), hosts: declaredHosts(manifest) };
+    } catch { return null; }
+  }).filter(Boolean).sort((a, b) => a.priority - b.priority);
+}
+function saveExtension(manifest, mainCode, sourceRef, options = {}) {
+  const rawId = String(manifest.id || manifest.name || 'extensao');
+  const id = rawId.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 80);
+  const dir = path.join(EXT_DIR, id);
+  let previous = {};
+  try { previous = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { /* nova */ }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  fs.writeFileSync(path.join(dir, 'main.js'), mainCode);
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({
+    active: options.active != null ? !!options.active : true,
+    priority: options.priority || previous.priority || listExtensions().filter((e) => e.id !== id).length + 1,
+    sourceRef: sourceRef || previous.sourceRef || '',
+    sourceSlug: options.sourceSlug || previous.sourceSlug || '',
+    preinstalled: options.preinstalled != null ? !!options.preinstalled : !!previous.preinstalled,
+    installedAt: previous.installedAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  }, null, 2));
+  return id;
+}
+function manifestSummary(manifest) {
+  return {
+    name: manifest.name || 'Extensão', version: manifest.version || '', author: manifest.author || '',
+    description: manifest.description || '',
+    hooks: hookNames(manifest),
+    hosts: declaredHosts(manifest),
+    permissions: manifest.permissions || {},
+  };
+}
+async function fetchExtensionFromLink(link) {
+  const u = new URL(link);
+  if (!/^https:$/.test(u.protocol)) throw new Error('Use um link https');
+  // Repositório GitHub -> raw main/master
+  const gh = u.hostname === 'github.com' && u.pathname.match(/^\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
+  if (gh) {
+    for (const branch of ['main', 'master']) {
+      const base = `https://raw.githubusercontent.com/${gh[1]}/${gh[2]}/${branch}/`;
+      try {
+        const manifest = await fetchJson(base + 'manifest.json');
+        const main = await (await fetch(base + 'main.js', { signal: AbortSignal.timeout(12000) })).text();
+        if (main && main.length > 10) return { manifest, main };
+      } catch { /* tenta próximo branch */ }
+    }
+    throw new Error('Não achei manifest.json + main.js na raiz do repositório');
+  }
+  const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('Download falhou: HTTP ' + r.status);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.subarray(0, 2).toString() === 'PK') return extensionFromZip(buf);
+  throw new Error('Link não é repositório GitHub nem ZIP de extensão');
+}
+function extensionFromZip(buf) {
+  const files = unzip(buf);
+  const find = (name) => Object.keys(files).find((k) => k === name || k.endsWith('/' + name));
+  const mKey = find('manifest.json'); const jKey = find('main.js');
+  if (!mKey || !jKey) throw new Error('ZIP precisa conter manifest.json e main.js');
+  return { manifest: JSON.parse(files[mKey].toString('utf8')), main: files[jKey].toString('utf8') };
+}
+function runExtension(id, hook, track, timeoutMs) {
+  return new Promise((resolve) => {
+    const dir = path.join(EXT_DIR, id);
+    const env = { PATH: process.env.PATH };
+    for (const k of ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'no_proxy', 'NO_PROXY'])
+      if (process.env[k]) env[k] = process.env[k];
+    const child = spawn(process.execPath, [path.join(ROOT, 'lib', 'runner.js')],
+      { stdio: ['pipe', 'pipe', 'pipe'], env });
+    let out = ''; let err = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ ok: false, error: 'tempo esgotado' }); }, timeoutMs || EXT_TIMEOUT);
+    child.stdout.on('data', (c) => (out += c));
+    child.stderr.on('data', (c) => (err += c));
+    child.on('close', () => {
+      clearTimeout(timer);
+      try { resolve(JSON.parse(out)); }
+      catch { resolve({ ok: false, error: err.trim().slice(0, 300) || 'extensão não respondeu' }); }
+    });
+    child.stdin.end(JSON.stringify({
+      manifestPath: path.join(dir, 'manifest.json'), mainPath: path.join(dir, 'main.js'), hook, track,
+    }));
+  });
+}
+// ---------- pré-instalação automática ----------
+// Não bloqueia a subida do servidor. Se a rede falhar, o estado fica
+// registrado e a próxima abertura da loja tenta de novo as que faltam.
+const extensionBootstrap = {
+  status: PREINSTALL_EXTENSIONS ? 'idle' : 'disabled',
+  attempted: false, reason: null, startedAt: null, finishedAt: null,
+  results: [], message: PREINSTALL_EXTENSIONS ? '' : 'Pré-instalação automática desativada por PREINSTALL_EXTENSIONS=0.',
+};
+let extensionBootstrapPromise = null;
+function preinstalledCatalog() {
+  return PREINSTALLED_SLUGS.map((slug) => RECOMMENDED.find((e) => e.slug === slug)).filter(Boolean);
+}
+function installedPreinstalledSlugs(installed) {
+  const slugs = new Set();
+  for (const ext of installed) {
+    if (ext.sourceSlug) slugs.add(ext.sourceSlug);
+    const byName = RECOMMENDED.find((e) => e.name === ext.name);
+    if (byName) slugs.add(byName.slug);
+  }
+  return slugs;
+}
+function extensionBootstrapSnapshot() {
+  const installed = listExtensions();
+  const present = installedPreinstalledSlugs(installed);
+  return Object.assign({}, extensionBootstrap, {
+    installing: extensionBootstrap.status === 'installing',
+    preinstalled: preinstalledCatalog().map((entry) => {
+      const found = installed.find((e) => e.sourceSlug === entry.slug || e.name === entry.name);
+      const result = extensionBootstrap.results.find((r) => r.slug === entry.slug);
+      return { slug: entry.slug, name: entry.name, repo: entry.repo,
+        state: found ? (found.active ? 'ativa' : 'desativada')
+          : extensionBootstrap.status === 'installing' ? 'instalando'
+          : result && !result.ok ? 'falhou' : 'não instalada',
+        installedId: found ? found.id : null,
+        error: !found && result ? result.error : null };
+    }),
+    missing: PREINSTALLED_SLUGS.filter((slug) => !present.has(slug)),
+  });
+}
+const PREINSTALL_STATE = path.join(DATA, 'preinstall-state.json');
+function readPreinstallState() {
+  try { return JSON.parse(fs.readFileSync(PREINSTALL_STATE, 'utf8')); }
+  catch { return { removedSlugs: [] }; }
+}
+function markPreinstalledRemoved(slug) {
+  if (!slug) return;
+  const state = readPreinstallState();
+  state.removedSlugs = [...new Set([...(state.removedSlugs || []), slug])];
+  try { fs.writeFileSync(PREINSTALL_STATE, JSON.stringify(state, null, 2)); } catch { /* disco temporário */ }
+}
+function ensurePreinstalledExtensions(reason) {
+  if (!PREINSTALL_EXTENSIONS) return Promise.resolve(extensionBootstrapSnapshot());
+  if (extensionBootstrapPromise) return extensionBootstrapPromise;
+  const installed = listExtensions();
+  const present = installedPreinstalledSlugs(installed);
+  const removed = new Set(readPreinstallState().removedSlugs || []);
+  // Instala o que falta (inclusive Aster/SoundCloud numa atualização
+  // sobre uma instalação antiga de 3), respeitando remoção manual.
+  const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug) && !removed.has(entry.slug));
+  if (!targets.length) {
+    if (installed.length) {
+      extensionBootstrap.status = 'ready';
+      extensionBootstrap.message = 'Extensões principais presentes e ativas. Você pode desativar ou remover qualquer uma.';
+    }
+    return Promise.resolve(extensionBootstrapSnapshot());
+  }
+  extensionBootstrap.attempted = true;
+  extensionBootstrap.reason = reason || 'inicialização';
+  extensionBootstrap.status = 'installing';
+  extensionBootstrap.startedAt = new Date().toISOString();
+  extensionBootstrap.finishedAt = null;
+  extensionBootstrap.message = 'Pré-instalando extensões principais…';
+  console.log('[extensões] Nenhuma extensão completa encontrada (' + extensionBootstrap.reason +
+    '). Pré-instalando: ' + targets.map((e) => e.name).join(', ') + '.');
+  extensionBootstrapPromise = (async () => {
+    const results = [];
+    for (const [index, entry] of targets.entries()) {
+      try {
+        const ext = await fetchExtensionFromLink(entry.repo);
+        if (!ext.manifest || !ext.main) throw new Error('manifest.json/main.js incompletos');
+        const priority = PREINSTALLED_SLUGS.indexOf(entry.slug) + 1;
+        const id = saveExtension(ext.manifest, ext.main, entry.repo,
+          { preinstalled: true, sourceSlug: entry.slug, priority });
+        results.push({ slug: entry.slug, name: entry.name, ok: true, id, error: null });
+        console.log('[extensões] Pré-instalada: ' + entry.name + ' (' + id + ').');
+      } catch (err) {
+        const error = String((err && err.message) || err);
+        results.push({ slug: entry.slug, name: entry.name, ok: false, id: null, error });
+        console.error('[extensões] Falha ao pré-instalar ' + entry.name + ': ' + error);
+      }
+      extensionBootstrap.results = results.slice();
+    }
+    const okCount = results.filter((r) => r.ok).length;
+    extensionBootstrap.status = okCount === targets.length ? 'ready' : okCount ? 'partial' : 'failed';
+    extensionBootstrap.finishedAt = new Date().toISOString();
+    extensionBootstrap.message = extensionBootstrap.status === 'ready'
+      ? 'Extensões principais pré-instaladas e ativas. Você pode desativar ou remover qualquer uma.'
+      : 'Não foi possível pré-instalar tudo agora (rede). Abra a loja de novo para tentar outra vez, sem travar o app.';
+    console.log('[extensões] Pré-instalação ' + extensionBootstrap.status + ': ' +
+      okCount + '/' + targets.length + ' concluída(s).');
+    return extensionBootstrapSnapshot();
+  })().catch((err) => {
+    extensionBootstrap.status = 'failed';
+    extensionBootstrap.finishedAt = new Date().toISOString();
+    extensionBootstrap.message = 'Falha inesperada na pré-instalação; abra a loja para tentar de novo.';
+    console.error('[extensões] Pré-instalação falhou: ' + String((err && err.message) || err));
+    return extensionBootstrapSnapshot();
+  }).finally(() => { extensionBootstrapPromise = null; });
+  return extensionBootstrapPromise;
+}
+async function testExtension(id) {
+  const safeId = path.basename(String(id || ''));
+  const ext = listExtensions().find((e) => e.id === safeId);
+  if (!ext) return { ok: false, error: 'Extensão não encontrada.' };
+  const started = Date.now();
+  // Teste rápido de verdade: status primeiro (várias extensões fornecem
+  // no código mesmo sem declarar no manifest). Só cai para resolver uma
+  // música conhecida se não houver gancho de status.
+  const status = await runExtension(ext.id, 'status', {}, Math.min(EXT_TIMEOUT, 10000));
+  const statusResult = status && status.result;
+  if (status.ok && statusResult !== false && !(statusResult && statusResult.ok === false)) {
+    const detail = statusResult && (statusResult.message || statusResult.status || statusResult.detail);
+    return { ok: true, extension: ext.name, hook: 'status', durationMs: Date.now() - started,
+      message: 'Respondeu ao teste de status ✓' + (detail ? ' — ' + String(detail).slice(0, 160) : '') };
+  }
+  if (status.ok || !/não fornece o gancho/.test(String(status.error || ''))) {
+    return { ok: false, extension: ext.name, hook: 'status', durationMs: Date.now() - started,
+      message: 'Não passou no teste de status: ' +
+        String((statusResult && statusResult.error) || status.error || 'sem resposta útil') };
+  }
+  const r = await runExtension(ext.id, 'audio-source', {
+    id: 'teste-rapido', title: 'In the End', artist: 'Linkin Park',
+    artists: ['Linkin Park'], album: 'Hybrid Theory', durationMs: 216000,
+  }, Math.min(EXT_TIMEOUT, 20000));
+  const result = r && r.result;
+  const ok = !!(result && (result.url || result.streamUrl));
+  return { ok, extension: ext.name, hook: 'audio-source', durationMs: Date.now() - started,
+    message: ok ? 'Resolveu a música de teste ✓'
+      : 'Não passou no teste: ' + String((result && result.error) || r.error || 'não encontrou a música de teste') };
+}
+
+function describeHttpTrace(http) {
+  if (!Array.isArray(http) || !http.length) return '';
+  const seen = new Map();
+  for (const h of http) {
+    const key = h.host + '|' + (h.status || h.error || '') + '|' + (h.note || '');
+    if (!seen.has(key)) seen.set(key, h);
+  }
+  return [...seen.values()].slice(0, 4).map((h) =>
+    h.host + ' ' + (h.status ? 'HTTP ' + h.status : 'sem resposta') +
+    (h.note ? ' (' + h.note + ')' : '') +
+    (!h.status && h.error ? ' (' + String(h.error).slice(0, 120) + ')' : '')).join('; ');
+}
+function describeExtensionFailure(r) {
+  const result = r && r.result;
+  let own = (result && (result.error || result.message || result.reason || result.detail)) || (r && r.error) || '';
+  if (!own && result && result.type === 'wait')
+    own = 'pediu para aguardar rede/online (não resolveu nesta chamada)';
+  if (!own && result && result.type && result.type !== 'ok')
+    own = 'retornou "' + result.type + '"' + (result.code ? ' (' + result.code + ')' : '');
+  const trace = describeHttpTrace(r && r.http);
+  const blocked = Array.isArray(r && r.http) && r.http.some((h) => [401, 403, 429].includes(h.status) || h.note);
+  let base;
+  if (own && !/^não encontrou/i.test(String(own))) base = String(own).slice(0, 220);
+  else if (blocked) base = 'o serviço recusou o pedido do servidor (provável bloqueio de IP de datacenter)';
+  else if (trace) base = 'respondeu, mas não casou nenhuma faixa completa';
+  else base = 'não encontrou (extensão não fez nenhum pedido de rede)';
+  return trace ? base + ' — ' + trace : base;
+}
+
+async function resolveAudio(track, exclude) {
+  await ensurePreinstalledExtensions('primeira reprodução');
+  let exts = listExtensions().filter((e) => e.active);
+  if (exclude && exts.length > 1) exts = exts.filter((e) => e.name !== exclude);
+  const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const attempts = [Object.assign({}, track, { title: cleanTitle }), track];
+  const diagByExtension = new Map();
+  for (const attempt of attempts) {
+    if (!exts.length) break;
+    const results = await Promise.all(exts.map(async (ext) => {
+      const r = await runExtension(ext.id, 'audio-source', {
+        id: track.id, title: attempt.title, artist: track.artist, artists: [track.artist],
+        album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
+        cover: track.cover,
+      });
+      const url = r.ok && r.result && (r.result.url || r.result.streamUrl);
+      diagByExtension.set(ext.name, { extension: ext.name, ok: !!url,
+        error: url ? null : describeExtensionFailure(r),
+        http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
+      return url ? { ok: true, url, extension: ext.name, mimeType: r.result.mimeType || null } : null;
+    }));
+    const winner = results.find(Boolean);
+    if (winner) return Object.assign(winner, { diagnostics: [...diagByExtension.values()] });
+    if (cleanTitle === track.title) break;
+  }
+  if (!exts.length) diagByExtension.set('Extensões',
+    { extension: 'Extensões', ok: false, error: 'nenhuma extensão ativa instalada', http: [] });
+  // Reserva interna: SoundCloud público, áudio completo no player do
+  // app, sem abrir site externo e sem prévia de 30s (rejeitada lá).
+  try {
+    const fallback = await resolveSoundCloud(Object.assign({}, track, { title: cleanTitle }));
+    diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
+    return Object.assign(fallback, { diagnostics: [...diagByExtension.values()] });
+  } catch (err) {
+    diagByExtension.set('SoundCloud (reserva interna)', { extension: 'SoundCloud (reserva interna)',
+      ok: false, error: String((err && err.message) || err), http: [] });
+  }
+  return { ok: false,
+    error: 'Nenhuma fonte resolveu a música inteira agora. Motivos por fonte abaixo — nada de prévia foi tocado.',
+    diagnostics: [...diagByExtension.values()] };
+}
+
+
+// Página simples do dono: configuração única para sincronização automática.
+function setupSyncPage(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+  const host = req.headers.host || 'localhost:3000';
+  const redirect = proto + '://' + host + '/auth/spotify/callback';
+  const configured = spotifyAuth.isConfigured();
+  return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>Configurar sincronização com Spotify</title><style>' +
+    'body{background:#000;color:#fff;font-family:system-ui,sans-serif;margin:0;padding:24px;line-height:1.6}' +
+    'main{max-width:680px;margin:0 auto}h1{font-size:1.7rem}.card{background:#181818;border:1px solid #2a2a2a;border-radius:16px;padding:1.1rem;margin:1rem 0}' +
+    'code{background:#282828;padding:.15rem .4rem;border-radius:6px;word-break:break-all}a{color:#1db954;font-weight:700}' +
+    '.ok{color:#1db954}.btn{display:inline-block;background:#1db954;color:#000;padding:.8rem 1.4rem;border-radius:999px;text-decoration:none;margin-top:.6rem}' +
+    '</style></head><body><main>' +
+    '<h1>🎧 Sincronização automática com Spotify</h1>' +
+    (configured
+      ? '<p class="ok"><strong>Já está configurado ✓</strong> O botão “Sincronizar com Spotify” da Biblioteca já funciona sozinho.</p>'
+      : '<p>Falta só esta configuração única do dono. Depois dela, ninguém precisa de arquivo JSON: o botão sincroniza sozinho.</p>') +
+    '<div class="card"><h2>1. Criar o app no Spotify</h2>' +
+    '<p>Entre em <a href="https://developer.spotify.com/dashboard">developer.spotify.com/dashboard</a>, ' +
+    'crie um app marcando <strong>Web API</strong> e cadastre este Redirect URI exato:</p>' +
+    '<p><code>' + redirect + '</code></p>' +
+    '<p>Se o app ficar em modo de desenvolvimento, adicione seu e-mail em Settings → User Management.</p></div>' +
+    '<div class="card"><h2>2. Copiar o Client ID</h2>' +
+    '<p>No app criado, copie o <strong>Client ID</strong>. Não precisa do Client Secret — o fluxo usa PKCE e ele nunca deve ser compartilhado.</p></div>' +
+    '<div class="card"><h2>3. Colar na hospedagem e republicar</h2>' +
+    '<p>No Render/Railway, em Environment, defina:</p>' +
+    '<p><code>SPOTIFY_CLIENT_ID</code> = o Client ID copiado<br>' +
+    '<code>SPOTIFY_REDIRECT_URI</code> = <code>' + redirect + '</code></p>' +
+    '<p>Salve e faça redeploy. Pronto: “Sincronizar com Spotify” abre a autorização oficial na mesma guia e volta já sincronizado.</p></div>' +
+    '<p><a class="btn" href="/">Voltar para o app</a></p>' +
+    '</main></body></html>';
+}
+
+// ---------- rotas ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
+  '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const p = url.pathname;
+
+    if (p === '/api/health') return sendJson(res, 200, { ok: true, version: VERSION, extensions: listExtensions().length, extensionBootstrap: extensionBootstrap.status });
+    if (p === '/configurar-sincronizacao' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+      return res.end(setupSyncPage(req));
+    }
+    // login Spotify: primeiro o login oficial, depois o perfil entra no app
+    if (p === '/auth/spotify/login' && req.method === 'GET') return spotifyAuth.login(req, res);
+    if (p === '/auth/spotify/callback' && req.method === 'GET') return spotifyAuth.callback(req, res, url);
+    if (p === '/api/auth/status' && req.method === 'GET') return spotifyAuth.status(req, res);
+    if (p === '/api/auth/me' && req.method === 'GET') return spotifyAuth.me(req, res);
+    if (p === '/api/auth/sync' && req.method === 'POST') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'Origem não confere.' });
+      return spotifyAuth.sync(req, res);
+    }
+    if (p === '/api/auth/logout' && req.method === 'POST') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'Origem não confere.' });
+      return spotifyAuth.logout(req, res);
+    }
+    if (p === '/api/profile/public' && req.method === 'POST') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'Origem não confere.' });
+      const { url } = await readJson(req);
+      try {
+        const data = await fetchPublicProfile(String(url || ''));
+        const counts = { playlist: data.items.length, artist: 0, album: 0, track: 0 };
+        return sendJson(res, 200, { ok: true, profile: data.profile, items: data.items,
+          importedAt: data.importedAt, source: data.source, counts });
+      } catch (err) {
+        const message = String((err && err.message) || 'Não deu para ler o perfil público.');
+        const status = /não encontrei|privado|não existir/i.test(message) ? 404
+          : /link|perfil de usuário|reconhecer|cole/i.test(message) ? 400 : 502;
+        return sendJson(res, status, { ok: false, error: message });
+      }
+    }
+    if (p === '/api/search') {
+      const q = url.searchParams.get('q') || '';
+      if (!q.trim()) return sendJson(res, 200, { tracks: [], artists: [], albums: [], playlists: [], correction: null, top: null });
+      return sendJson(res, 200, await searchCatalog(q));
+    }
+    if (p === '/api/suggest') {
+      const q = url.searchParams.get('q') || '';
+      if (q.trim().length < 2) return sendJson(res, 200, { suggestions: [], correction: null });
+      const r = await searchCatalog(q);
+      const suggestions = [...(r.artists || []).slice(0, 2), ...(r.tracks || []).slice(0, 6), ...(r.albums || []).slice(0, 2)];
+      return sendJson(res, 200, { suggestions, correction: r.correction });
+    }
+    if (p === '/api/trending') return sendJson(res, 200, { tracks: await trendingBrazil() });
+    if (p === '/api/artist') return sendJson(res, 200, await artistPage(url.searchParams.get('id') || '', url.searchParams.get('name') || ''));
+    if (p === '/api/album') return sendJson(res, 200, await albumTracks(url.searchParams.get('id') || '', url.searchParams.get('title') || '', url.searchParams.get('artist') || ''));
+    if (p === '/api/lyrics' && req.method === 'POST') {
+      const { track } = await readJson(req);
+      await ensurePreinstalledExtensions('letra');
+      for (const ext of listExtensions().filter((e) => e.active)) {
+        const r = await runExtension(ext.id, 'lyrics', { title: track.title, artist: track.artist, album: track.album,
+          durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined });
+        const lines = r.ok && r.result && (r.result.lines || r.result.synced || r.result.lyrics);
+        if (lines) return sendJson(res, 200, { ok: true, extension: ext.name, lines });
+      }
+      return sendJson(res, 200, { ok: false, error: 'Nenhuma extensão forneceu letra para esta música.' });
+    }
+    if (p === '/api/extensions' && req.method === 'GET') {
+      // Abrir a loja é o momento de tentar de novo se a rede falhou
+      // na inicialização; roda em segundo plano e a tela acompanha.
+      void ensurePreinstalledExtensions('abertura da loja');
+      return sendJson(res, 200, { recommended: RECOMMENDED, installed: listExtensions(),
+        bootstrap: extensionBootstrapSnapshot() });
+    }
+    if (p === '/api/extensions/test' && req.method === 'POST') {
+      if (!sameOrigin(req)) return sendJson(res, 403, { error: 'Origem não confere.' });
+      const { id } = await readJson(req);
+      return sendJson(res, 200, await testExtension(id));
+    }
+
+    if (p === '/api/extensions/preview' && req.method === 'POST') {
+      const { link, zipBase64 } = await readJson(req);
+      const ext = zipBase64 ? extensionFromZip(Buffer.from(zipBase64, 'base64'))
+                            : await fetchExtensionFromLink(String(link || ''));
+      // Guarda temporariamente para instalar após confirmação (sem executar nada)
+      const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      pending.set(token, ext);
+      setTimeout(() => pending.delete(token), 10 * 60 * 1000);
+      return sendJson(res, 200, { token, summary: manifestSummary(ext.manifest) });
+    }
+    if (p === '/api/extensions/install' && req.method === 'POST') {
+      const { token, confirmed } = await readJson(req);
+      if (!confirmed) return sendJson(res, 400, { error: 'Confirmação de permissões é obrigatória' });
+      const ext = pending.get(token);
+      if (!ext) return sendJson(res, 400, { error: 'Pré-visualização expirada, tente de novo' });
+      pending.delete(token);
+      const id = saveExtension(ext.manifest, ext.main, '');
+      return sendJson(res, 200, { ok: true, id, installed: listExtensions(), bootstrap: extensionBootstrapSnapshot() });
+    }
+    if (p === '/api/extensions/toggle' && req.method === 'POST') {
+      const { id, active } = await readJson(req);
+      const metaPath = path.join(EXT_DIR, path.basename(String(id)), 'meta.json');
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      meta.active = !!active;
+      fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
+      return sendJson(res, 200, { ok: true, installed: listExtensions() });
+    }
+    if (p === '/api/extensions/remove' && req.method === 'POST') {
+      const { id } = await readJson(req);
+      const removing = listExtensions().find((e) => e.id === path.basename(String(id)));
+      if (removing) markPreinstalledRemoved(removing.sourceSlug ||
+        (RECOMMENDED.find((e) => e.name === removing.name) || {}).slug);
+      fs.rmSync(path.join(EXT_DIR, path.basename(String(id))), { recursive: true, force: true });
+      return sendJson(res, 200, { ok: true, installed: listExtensions() });
+    }
+    if (p === '/api/fallback/soundcloud/stream' && req.method === 'GET') {
+      return streamSoundCloudHls(url.searchParams.get('t'), res, SECURITY_HEADERS);
+    }
+    if (p === '/api/resolve' && req.method === 'POST') {
+      const { track } = await readJson(req);
+      if (!track || !track.title) return sendJson(res, 400, { error: 'track.title é obrigatório' });
+      const body2 = await Promise.resolve({}); return sendJson(res, 200, await resolveAudio(track, track.excludeExtension));
+    }
+    if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'Rota não encontrada' });
+
+    // arquivos estáticos
+    let file = p === '/' ? '/index.html' : p;
+    const full = path.normalize(path.join(PUBLIC, file));
+    if (!full.startsWith(PUBLIC) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS });
+      return res.end('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Página não encontrada</title><style>body{background:#121212;color:#fff;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center;padding:24px}a{color:#1db954}</style></head><body><main><h1>🎧 Ops, essa página não existe</h1><p>A música que você procura não está aqui.</p><p><a href="/">Voltar para o início</a></p></main></body></html>');
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(full)] || 'application/octet-stream', ...SECURITY_HEADERS });
+    fs.createReadStream(full).pipe(res);
+  } catch (err) {
+    sendJson(res, 500, { error: String((err && err.message) || err) });
+  }
+});
+const pending = new Map();
+server.listen(PORT, HOST, () => {
+  console.log('Web App de Músicas v' + VERSION + ' em http://' + HOST + ':' + PORT);
+  void ensurePreinstalledExtensions('inicialização do servidor');
+});

@@ -1,0 +1,14 @@
+{
+  "description": "Web App de Músicas estilo Spotify com extensões Myspoti",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "web-app-de-musicas",
+  "private": true,
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "check": "for f in server.js lib/*.js public/*.js; do node --check \"$f\"; done"
+  },
+  "version": "2.10.0"
+}
