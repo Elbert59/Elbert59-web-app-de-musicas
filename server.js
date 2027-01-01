@@ -14,7 +14,6 @@ const { spawn } = require('child_process');
 const { unzip } = require('./lib/zip');
 const { createSpotifyAuth } = require('./lib/spotify');
 const { fetchPublicProfile } = require('./lib/public-profile');
-const { resolveSoundCloud, streamSoundCloudHls } = require('./lib/soundcloud');
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -26,6 +25,21 @@ const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
 const EXT_DIR = path.join(DATA, 'extensions');
 fs.mkdirSync(EXT_DIR, { recursive: true });
+// Migração: SoundCloud foi removido do catálogo e não deve continuar
+// aparecendo nem participando da resolução em instalações anteriores.
+try {
+  for (const id of fs.readdirSync(EXT_DIR)) {
+    const dir = path.join(EXT_DIR, id);
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+      if (meta.sourceSlug === 'soundcloud' || id === 'soundcloud' ||
+          String(manifest.name || '').trim().toLowerCase() === 'soundcloud') {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    } catch { /* ignora diretórios que não sejam extensões válidas */ }
+  }
+} catch { /* diretório pode estar indisponível temporariamente */ }
 
 const RECOMMENDED = [
   { slug: 'melzo-jiosaavn', name: 'Melzo — JioSaavn', blurb: 'Toca e baixa pelo JioSaavn, AAC até 320 kbps.', repo: 'https://github.com/prakha194/Melzo-JioSaavn-Extension' },
@@ -34,14 +48,10 @@ const RECOMMENDED = [
   { slug: 'aster', name: 'Aster', blurb: 'NetEase e Qobuz, FLAC hi-res quando houver, letras sincronizadas.', repo: 'https://github.com/1llusionxD28/hi-res-lossless' },
   { slug: 'stream-bridge', name: 'Stream Bridge', blurb: 'Ponte para add-ons Eclipse configurados nas opções dela.', repo: 'https://github.com/frasersimpson126/Stream-Bridge' },
   { slug: 'nullbeat', name: 'NullBeat', blurb: 'Toca e baixa pelo seu add-on NullBeat do Eclipse.', repo: 'https://github.com/frasersimpson126/nullbeat' },
-  { slug: 'soundcloud', name: 'SoundCloud', blurb: 'Áudio completo do SoundCloud quando há casamento próximo.', repo: 'https://github.com/y1ad/myspoti-soundcloud' },
 ];
 // Em hospedagem com disco temporário, data/extensions some a cada
-// deploy/reinício. Estas cinco voltam sozinhas na inicialização.
-// Aster (NetEase/Qobuz) e SoundCloud entram porque YouTube Music e
-// JioSaavn costumam bloquear IP de datacenter (Render): são fontes
-// diferentes para a corrida não depender de um serviço só.
-const PREINSTALLED_SLUGS = ['melzo-spotify-pro', 'melzo-upgrade', 'aster', 'soundcloud', 'melzo-jiosaavn'];
+// deploy/reinício. Estas fontes voltam sozinhas na inicialização.
+const PREINSTALLED_SLUGS = ['melzo-spotify-pro', 'melzo-upgrade', 'aster', 'melzo-jiosaavn'];
 
 // ---------- utilidades ----------
 const SECURITY_HEADERS = {
@@ -388,8 +398,7 @@ function ensurePreinstalledExtensions(reason) {
   const installed = listExtensions();
   const present = installedPreinstalledSlugs(installed);
   const removed = new Set(readPreinstallState().removedSlugs || []);
-  // Instala o que falta (inclusive Aster/SoundCloud numa atualização
-  // sobre uma instalação antiga de 3), respeitando remoção manual.
+  // Instala as fontes principais que estiverem faltando, respeitando remoção manual.
   const targets = preinstalledCatalog().filter((entry) => !present.has(entry.slug) && !removed.has(entry.slug));
   if (!targets.length) {
     if (installed.length) {
@@ -529,16 +538,6 @@ async function resolveAudio(track, exclude) {
   }
   if (!exts.length) diagByExtension.set('Extensões',
     { extension: 'Extensões', ok: false, error: 'nenhuma extensão ativa instalada', http: [] });
-  // Reserva interna: SoundCloud público, áudio completo no player do
-  // app, sem abrir site externo e sem prévia de 30s (rejeitada lá).
-  try {
-    const fallback = await resolveSoundCloud(Object.assign({}, track, { title: cleanTitle }));
-    diagByExtension.set(fallback.extension, { extension: fallback.extension, ok: true, error: null, http: [] });
-    return Object.assign(fallback, { diagnostics: [...diagByExtension.values()] });
-  } catch (err) {
-    diagByExtension.set('SoundCloud (reserva interna)', { extension: 'SoundCloud (reserva interna)',
-      ok: false, error: String((err && err.message) || err), http: [] });
-  }
   return { ok: false,
     error: 'Nenhuma fonte resolveu a música inteira agora. Motivos por fonte abaixo — nada de prévia foi tocado.',
     diagnostics: [...diagByExtension.values()] };
@@ -694,9 +693,6 @@ const server = http.createServer(async (req, res) => {
         (RECOMMENDED.find((e) => e.name === removing.name) || {}).slug);
       fs.rmSync(path.join(EXT_DIR, path.basename(String(id))), { recursive: true, force: true });
       return sendJson(res, 200, { ok: true, installed: listExtensions() });
-    }
-    if (p === '/api/fallback/soundcloud/stream' && req.method === 'GET') {
-      return streamSoundCloudHls(url.searchParams.get('t'), res, SECURITY_HEADERS);
     }
     if (p === '/api/resolve' && req.method === 'POST') {
       const { track } = await readJson(req);
