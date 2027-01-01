@@ -163,11 +163,15 @@ para funções e trocar o armazenamento de extensões por um banco/objeto.
   Myspoti, restrito aos hosts declarados, sem cookies/credenciais e com
   bloqueio de endereços privados/locais.
 - **Áudio completo**: quatro fontes sequenciais, sem corrida, sem
-  SoundCloud e sem reserva — **JioSaavn** (teto 18s), **Spotify Pro**
-  (30s), **Melzo Upgrade** (16s) e **YouTube Music Download Helper**
-  (32s, pelo gancho de download, usando o arquivo completo para
-  tocar), dentro de um orçamento total de 105s. Variante de
-  título/artista só após resposta rápida sem achar. Rejeita prévia/áudio curto,
+  SoundCloud e sem reserva — **JioSaavn** (teto 24s), **Spotify Pro**
+  (40s), **Melzo Upgrade** (32s) e **YouTube Music Download Helper**
+  (44s, pelo gancho de download, usando o arquivo completo para
+  tocar), dentro de um orçamento total de 140s. A primeira tentativa
+  de cada fonte é curta (8s/12s/10s/14s): fonte lenta é abandonada
+  rápido e sobra tempo para as outras; variante de título/artista
+  (com e sem feat., principal e convidado, álbum-base sem "Deluxe
+  Edition") só após resposta rápida sem achar. O diagnóstico mostra
+  o melhor candidato rejeitado, com pontuação e motivo. Rejeita prévia/áudio curto,
   remix/versão alterada e duração que não casa. Se nenhuma resolver,
   a tela mostra um **diagnóstico curto por fonte** e nada toca —
   nunca toca prévia.

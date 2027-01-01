@@ -1,3 +1,38 @@
+## 3.5.1 — feat./convidado, Deluxe, prazos e melhor candidato
+
+No Render, a busca do YouTube Music respondia mas não casava
+“Beauty and a Beat (feat. Nicki Minaj)” (Justin Bieber, *Believe
+(Deluxe Edition)*), e JioSaavn/Spotify Pro estouravam o tempo:
+
+- **Casamento com participação nos dois lados**: título sem feat.
+  casa com título com feat. e vice-versa; convidado creditado como
+  principal (“Justin Bieber & Nicki Minaj”), no título ou ausente
+  não rejeita — convidado ausente custa quase nada, convidado
+  diferente custa mais. Álbum compara na forma base: *Believe
+  (Deluxe Edition)* = *Believe (Deluxe)* = *Believe*.
+- **Tentativas com as variantes nas quatro fontes**: título sem
+  feat. + artista principal + álbum-base primeiro; depois título
+  com feat. + principal e convidado + álbum original; depois sem
+  feat. + principal e convidado. Antes, Upgrade e Helper recebiam
+  uma chamada só, justamente na forma que o casamento interno
+  delas rejeitava.
+- **Prazos maiores por fonte, primeira tentativa curta**: tetos
+  JioSaavn 24s, Spotify Pro 40s, Melzo Upgrade 32s e Helper 44s
+  (orçamento total 140s), mas a primeira tentativa de cada fonte é
+  curta (8s/12s/10s/14s) — fonte lenta é abandonada rápido e sobra
+  tempo para as outras; o teto maior só é gasto com resposta rápida
+  sem achar, nas variantes.
+- **Diagnóstico com o melhor candidato rejeitado**: quando a fonte
+  informa candidatos ou devolve áudio rejeitado pelo casamento/
+  bytes, a tela mostra o candidato mais perto, a pontuação e o
+  motivo, em vez de só “não achou”.
+- Cache da interface atualizado para `musicas-shell-v3.5.1`.
+
+Testes locais de casamento: “Beauty and a Beat” casou (98–100/100)
+com candidato sem feat., com feat., com convidado como principal e
+com álbum *Believe*/*Believe (Deluxe)*; versão ao vivo continuou
+rejeitada no modo rigoroso.
+
 ## 3.5.0 — quatro fontes: JioSaavn, Spotify Pro, Upgrade e Helper
 
 A pedido do dono, **YouTube Music Download Helper** e **Melzo

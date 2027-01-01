@@ -1426,6 +1426,6 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (swReloaded) return; swReloaded = true; location.reload();
   });
-  navigator.serviceWorker.register('/sw.js?v=3.5.0', { updateViaCache: 'none' })
+  navigator.serviceWorker.register('/sw.js?v=3.5.1', { updateViaCache: 'none' })
     .then((reg) => reg.update()).catch(() => {});
 }

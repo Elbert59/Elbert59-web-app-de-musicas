@@ -16,7 +16,8 @@ const { spawn } = require('child_process');
 const { unzip } = require('./lib/zip');
 const { createSpotifyAuth } = require('./lib/spotify');
 const { fetchPublicProfile } = require('./lib/public-profile');
-const { evaluateCandidate, buildSearchPlan } = require('./lib/match');
+const { evaluateCandidate, buildSearchPlan, stripFeatured, featuredArtists,
+  baseAlbum } = require('./lib/match');
 const { SlidingWindowLimiter, rateLimitMessage } = require('./lib/rate-limit');
 const { ResolveCache } = require('./lib/resolve-cache');
 
@@ -40,17 +41,25 @@ const EXT_TIMEOUT = Number(process.env.EXTENSION_TIMEOUT_MS || 25000);
 // Music Download Helper — fortes em brasileiro/ocidental. Sem
 // SoundCloud e sem nenhuma outra fonte. Cada fonte tem teto próprio
 // dentro do orçamento total, para uma lenta nunca roubar o tempo
-// das seguintes: 18s + 30s + 16s + 32s = 96s de chamadas, com folga
-// para validação de bytes e diagnóstico dentro dos 105s.
-const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 105000);
-const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 12000);
-const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 6000);
-const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 18000);
-const SPOTIFY_PRO_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_TIMEOUT_MS || 22000);
-const SPOTIFY_PRO_NEXT_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_NEXT_TIMEOUT_MS || 8000);
-const SPOTIFY_PRO_BUDGET_MS = Number(process.env.SPOTIFY_PRO_BUDGET_MS || 30000);
-const MELZO_UPGRADE_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_TIMEOUT_MS || 16000);
-const YTM_HELPER_TIMEOUT_MS = Number(process.env.YTM_HELPER_TIMEOUT_MS || 32000);
+// das seguintes. Prazos por fonte maiores que na 3.5.0 (24s + 40s +
+// 32s + 44s = 140s), mas a PRIMEIRA tentativa de cada fonte é curta
+// (8s/12s/10s/14s): fonte lenta é abandonada rápido e sobra tempo
+// para as outras; o teto maior só é gasto quando a fonte responde
+// rápido sem achar e ganha as variantes de título/artista (com e
+// sem feat.). Se as quatro travarem na primeira, são ~44s no total.
+const RESOLVE_BUDGET_MS = Number(process.env.RESOLVE_BUDGET_MS || 140000);
+const FIRST_REQUEST_TIMEOUT_MS = Number(process.env.FIRST_REQUEST_TIMEOUT_MS || 8000);
+const NEXT_REQUEST_TIMEOUT_MS = Number(process.env.NEXT_REQUEST_TIMEOUT_MS || 10000);
+const JIOSAAVN_BUDGET_MS = Number(process.env.JIOSAAVN_BUDGET_MS || 24000);
+const SPOTIFY_PRO_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_TIMEOUT_MS || 12000);
+const SPOTIFY_PRO_NEXT_TIMEOUT_MS = Number(process.env.SPOTIFY_PRO_NEXT_TIMEOUT_MS || 16000);
+const SPOTIFY_PRO_BUDGET_MS = Number(process.env.SPOTIFY_PRO_BUDGET_MS || 40000);
+const MELZO_UPGRADE_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_TIMEOUT_MS || 10000);
+const MELZO_UPGRADE_NEXT_TIMEOUT_MS = Number(process.env.MELZO_UPGRADE_NEXT_TIMEOUT_MS || 14000);
+const MELZO_UPGRADE_BUDGET_MS = Number(process.env.MELZO_UPGRADE_BUDGET_MS || 32000);
+const YTM_HELPER_TIMEOUT_MS = Number(process.env.YTM_HELPER_TIMEOUT_MS || 14000);
+const YTM_HELPER_NEXT_TIMEOUT_MS = Number(process.env.YTM_HELPER_NEXT_TIMEOUT_MS || 18000);
+const YTM_HELPER_BUDGET_MS = Number(process.env.YTM_HELPER_BUDGET_MS || 44000);
 // Acerto 10min / falha 30s, tamanho limitado (lib/resolve-cache.js).
 const resolveCache = new ResolveCache({
   maxEntries: Number(process.env.RESOLVE_CACHE_MAX || 64),
@@ -695,6 +704,47 @@ function evaluateExtensionResult(track, result, prefs) {
   if (!candidate) return null;
   return evaluateCandidate(track, candidate, prefs);
 }
+// Melhor candidato rejeitado para o diagnóstico: quando a fonte
+// informa candidatos (no resultado ou em listas de resultados) ou
+// devolve um áudio que o casamento/bytes rejeitam, guardamos o de
+// maior pontuação com o motivo — a tela mostra o que chegou mais
+// perto e por que caiu, em vez de só "não achou".
+function candidateSummary(candidate, match, reason) {
+  if (!candidate) return null;
+  const title = String(candidate.title || candidate.name || '').trim();
+  const artist = String(candidate.artist || candidate.channel ||
+    (Array.isArray(candidate.artists) ? candidate.artists.join(', ') : '') || '').trim();
+  if (!title && !artist) return null;
+  return { title, artist, album: String(candidate.album || '').trim(),
+    score: match ? match.score : null,
+    reason: reason || (match ? match.reason : '') };
+}
+function bestRejectedFromResult(track, result, prefs) {
+  if (!result || typeof result !== 'object') return null;
+  const pools = [result.candidates, result.results, result.hits,
+    result.rejected, result.bestCandidate, result.closest]
+    .flatMap((pool) => (Array.isArray(pool) ? pool : pool ? [pool] : []));
+  let best = null;
+  for (const item of pools) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = extensionCandidate(track, item) ||
+      (item.title || item.name ? item : null);
+    if (!candidate) continue;
+    const match = evaluateCandidate(track, candidate, prefs);
+    const summary = candidateSummary(candidate, match,
+      match.ok ? 'casou, mas a fonte não entregou o áudio completo' : match.reason);
+    if (summary && (!best || (summary.score || 0) > (best.score || 0))) best = summary;
+  }
+  return best;
+}
+function describeBestRejected(best) {
+  if (!best) return '';
+  const label = [best.title, best.artist].filter(Boolean).join(' — ');
+  return ' Melhor candidato rejeitado: “' + label + '”' +
+    (best.score !== null && best.score !== undefined
+      ? ' (' + Math.round(best.score) + '/100)' : '') +
+    (best.reason ? ': ' + best.reason : '') + '.';
+}
 // Qualidade informada pela fonte: prefere a maior que não passa do
 // pedido; acima do pedido perde, principalmente economizando dados.
 function qualityFit(result, prefs) {
@@ -791,39 +841,59 @@ async function resolveAudio(track, exclude) {
   }
   const exts = ACTIVE_SOURCE_SLUGS.map((slug) => bySlug.get(slug)).filter(Boolean);
   const cleanTitle = String(track.title || '').replace(/\s*\[.*?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  const plainTitle = cleanTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
-  const titles = [...new Set([cleanTitle, plainTitle].filter(Boolean))].slice(0, 2);
-  // Variantes de artista: principal sozinho (sem feat./& outro) ajuda
-  // quando o catálogo credita só um nome.
-  const mainArtist = String(track.artist || '').split(/\s*(?:&|,|feat\.?|ft\.?|com)\s*/i)[0].trim();
-  const artistVariants = [...new Set([track.artist, mainArtist].filter(Boolean))];
+  // Participação: "Beauty and a Beat (feat. Nicki Minaj)" precisa ser
+  // tentada sem feat. (como o YouTube Music credita a gravação), com
+  // feat. e com principal+convidado — o casamento interno das
+  // extensões rejeitava a forma única com feat./Deluxe. Álbum vai na
+  // forma base ("Believe") primeiro e na original depois.
+  const bareTitle = stripFeatured(cleanTitle);
+  const plainTitle = bareTitle.replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const guestNames = [...new Set([
+    ...featuredArtists(cleanTitle), ...featuredArtists(track.artist),
+  ])];
+  // Convidado com a grafia original, quando dá para recuperar do título.
+  const guestLabel = (cleanTitle.match(/\b(?:feat|ft|featuring)\.?\s+([^)\]]+)/i) || [])[1];
+  const mainArtist = stripFeatured(track.artist || '')
+    .split(/\s*(?:&|,|;|\/|\|)\s*/)[0].trim() || track.artist;
+  const withGuests = guestLabel
+    ? mainArtist + ' & ' + guestLabel.trim()
+    : guestNames.length ? mainArtist + ' & ' + guestNames.join(' & ') : track.artist;
+  const allArtists = [...new Set([mainArtist, ...(guestLabel
+    ? [guestLabel.trim()] : guestNames), track.artist].filter(Boolean))];
+  const albumBase = baseAlbum(track.album || '');
+  const combos = [];
+  const addCombo = (title, artist, album) => {
+    const combo = { title, artist, album: album || track.album, artists: allArtists };
+    const key = [combo.title, combo.artist, combo.album].join('|').toLowerCase();
+    if (combo.title && !combos.some((c) =>
+      [c.title, c.artist, c.album].join('|').toLowerCase() === key)) combos.push(combo);
+  };
+  addCombo(bareTitle, mainArtist, albumBase);
+  addCombo(cleanTitle, withGuests, track.album);
+  addCombo(bareTitle, withGuests, albumBase);
+  addCombo(plainTitle, mainArtist, albumBase);
+  addCombo(cleanTitle, track.artist, albumBase);
   // Plano de busca: ISRC primeiro, idioma da faixa e inglês de reserva.
   const searchPlan = buildSearchPlan(Object.assign({}, track, { title: cleanTitle }));
-  // Tentativas por fonte: JioSaavn e Spotify Pro ganham variante de
-  // título/artista só após resposta rápida sem achar; Upgrade e
-  // Helper já fazem as próprias consultas internas, então recebem
-  // uma chamada só (a Helper pelo gancho download-source, que é o
-  // único que ela fornece). Tempo esgotado ou limite de pedidos
-  // passa direto para a próxima fonte, sem queimar o orçamento.
+  // Tentativas por fonte: as quatro ganham as variantes (sem feat.,
+  // com feat., principal+convidado), mas só após resposta rápida sem
+  // achar — a primeira tentativa é curta e fonte lenta é abandonada
+  // para sobrar tempo às outras. A Helper vai pelo gancho
+  // download-source, que é o único que ela fornece. Tempo esgotado
+  // ou limite de pedidos passa direto para a próxima fonte.
   const sourcePlan = (ext) => {
     const slug = activeSourceSlug(ext);
-    const combos = titles.flatMap((title) =>
-      artistVariants.map((artist) => ({ title, artist })));
-    if (slug === 'melzo-jiosaavn') return { slug, budgetMs: JIOSAAVN_BUDGET_MS,
-      hook: 'audio-source',
-      attempts: combos.slice(0, 2).map((combo, i) => ({ ...combo,
-        timeoutMs: i === 0 ? FIRST_REQUEST_TIMEOUT_MS : NEXT_REQUEST_TIMEOUT_MS })) };
-    if (slug === 'melzo-spotify-pro') return { slug, budgetMs: SPOTIFY_PRO_BUDGET_MS,
-      hook: 'audio-source',
-      attempts: combos.slice(0, 2).map((combo, i) => ({ ...combo,
-        timeoutMs: i === 0 ? SPOTIFY_PRO_TIMEOUT_MS : SPOTIFY_PRO_NEXT_TIMEOUT_MS })) };
-    if (slug === 'melzo-upgrade') return { slug, budgetMs: MELZO_UPGRADE_TIMEOUT_MS,
-      hook: 'audio-source',
-      attempts: [{ title: cleanTitle, artist: track.artist,
-        timeoutMs: MELZO_UPGRADE_TIMEOUT_MS }] };
-    return { slug, budgetMs: YTM_HELPER_TIMEOUT_MS, hook: 'download-source',
-      attempts: [{ title: cleanTitle, artist: track.artist,
-        timeoutMs: YTM_HELPER_TIMEOUT_MS }] };
+    const plan = (budgetMs, hook, timeouts) => ({ slug, budgetMs, hook,
+      attempts: combos.slice(0, timeouts.length).map((combo, i) =>
+        ({ ...combo, timeoutMs: timeouts[i] })) });
+    if (slug === 'melzo-jiosaavn') return plan(JIOSAAVN_BUDGET_MS, 'audio-source',
+      [FIRST_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS, NEXT_REQUEST_TIMEOUT_MS]);
+    if (slug === 'melzo-spotify-pro') return plan(SPOTIFY_PRO_BUDGET_MS, 'audio-source',
+      [SPOTIFY_PRO_TIMEOUT_MS, SPOTIFY_PRO_NEXT_TIMEOUT_MS, SPOTIFY_PRO_NEXT_TIMEOUT_MS]);
+    if (slug === 'melzo-upgrade') return plan(MELZO_UPGRADE_BUDGET_MS, 'audio-source',
+      [MELZO_UPGRADE_TIMEOUT_MS, MELZO_UPGRADE_NEXT_TIMEOUT_MS, MELZO_UPGRADE_NEXT_TIMEOUT_MS]);
+    return plan(YTM_HELPER_BUDGET_MS, 'download-source',
+      [YTM_HELPER_TIMEOUT_MS, YTM_HELPER_NEXT_TIMEOUT_MS, YTM_HELPER_NEXT_TIMEOUT_MS]);
   };
   // Configurações no formato que cada fonte espera ler.
   const settingsFor = (slug) => {
@@ -835,6 +905,7 @@ async function resolveAudio(track, exclude) {
       strict: prefs.strict, dataSaver: prefs.dataSaver };
   };
   const diagByExtension = new Map();
+  const bestRejectedByExtension = new Map();
   const rateLimitedSources = new Set(); // descansa pelo resto desta resolução
   for (const ext of exts) {
     const plan = sourcePlan(ext);
@@ -855,8 +926,10 @@ async function resolveAudio(track, exclude) {
       }
       const r = await runExtension(ext.id, plan.hook, {
         id: track.id, title: attempt.title, artist: attempt.artist || track.artist,
-        artists: track.artists && track.artists.length ? track.artists : [track.artist],
-        album: track.album, durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
+        artists: attempt.artists && attempt.artists.length ? attempt.artists
+          : track.artists && track.artists.length ? track.artists : [track.artist],
+        album: attempt.album || track.album,
+        durationMs: track.durationSeconds ? track.durationSeconds * 1000 : undefined,
         cover: track.cover, isrc: searchPlan.isrc || undefined,
         language: searchPlan.language, languages: searchPlan.languages,
         searchQueries: searchPlan.queries,
@@ -868,9 +941,20 @@ async function resolveAudio(track, exclude) {
       if (retryMs) { sourceLimiter.penalize(ext.name, retryMs); rateLimitedSources.add(ext.name); }
       const file = normalizeExtensionResult(r.ok ? r.result : null);
       const url = file && (file.url || file.streamUrl);
+      // Melhor candidato rejeitado desta fonte, entre todas as
+      // tentativas: entra no diagnóstico com pontuação e motivo.
+      const noteRejected = (summary) => {
+        if (!summary) return;
+        const previous = bestRejectedByExtension.get(ext.name);
+        if (!previous || (summary.score || 0) > (previous.score || 0))
+          bestRejectedByExtension.set(ext.name, summary);
+      };
+      noteRejected(bestRejectedFromResult(track, r.result, prefs));
       if (!url) {
+        const best = bestRejectedByExtension.get(ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
-          error: describeExtensionFailure(r, ext.name),
+          error: describeExtensionFailure(r, ext.name) + describeBestRejected(best),
+          bestCandidate: best || null,
           http: Array.isArray(r.http) ? r.http.slice(0, 8) : [] });
         // Tempo esgotado/limite: não repete nesta fonte; a próxima
         // fonte (ou o erro final) assume com o orçamento que sobrou.
@@ -890,15 +974,24 @@ async function resolveAudio(track, exclude) {
       if (match && !match.ok) {
         rejected.set(candidate, Date.now());
         excludedCandidates.add(candidate);
+        noteRejected(candidateSummary(extensionCandidate(track, file), match));
+        const best = bestRejectedByExtension.get(ext.name);
         diagByExtension.set(ext.name, { extension: ext.name, ok: false,
-          error: 'candidato rejeitado pelo casamento: ' + match.reason, http: [] });
+          error: 'candidato rejeitado pelo casamento: ' + match.reason +
+            describeBestRejected(best),
+          bestCandidate: best || null, http: [] });
         continue;
       }
       const short = await validateExtensionAudio(url, track, Math.min(6000, leftMs()));
       if (short) {
         rejected.set(candidate, Date.now());
         excludedCandidates.add(candidate);
-        diagByExtension.set(ext.name, { extension: ext.name, ok: false, error: short, http: [] });
+        noteRejected(candidateSummary(extensionCandidate(track, file) ||
+          { title: attempt.title, artist: attempt.artist }, match, short));
+        const best = bestRejectedByExtension.get(ext.name);
+        diagByExtension.set(ext.name, { extension: ext.name, ok: false,
+          error: short + describeBestRejected(best),
+          bestCandidate: best || null, http: [] });
         continue;
       }
       diagByExtension.set(ext.name, { extension: ext.name, ok: true, error: null, http: [] });
